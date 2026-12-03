@@ -12,7 +12,7 @@ now reaches nothing. tests/dc/test_member_write_flags.py pins the flag half.
 The routing is read from the source with ast rather than imported, for the same
 reason test_handler_coverage.py does it: importing the routing module pulls in
 every handler and with them the directory bindings this suite must not require.
-See HardenSamba/samba-adws#4.
+See HardenSamba/Harden-Box-For-Samba-AD-ADWS#4.
 """
 from __future__ import annotations
 

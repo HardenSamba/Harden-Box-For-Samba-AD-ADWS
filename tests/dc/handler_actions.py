@@ -12,7 +12,7 @@ about what a Windows client sends: it is chosen because the router resolves an
 unlisted action by its last path segment, so it reaches the handler under test
 without inventing a Microsoft URI. A third such key, `Groups`, was removed
 with GroupHandler; membership writes ride WS-Transfer Put instead. See
-HardenSamba/samba-adws#4.
+HardenSamba/Harden-Box-For-Samba-AD-ADWS#4.
 """
 
 TRANSFER = "http://schemas.xmlsoap.org/ws/2004/09/transfer"

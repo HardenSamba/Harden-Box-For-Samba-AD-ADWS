@@ -7,7 +7,7 @@ Operation="add"|"delete">` on `member`. This pins what ModifyHandler then does
 with it, which cannot be imported without python3-samba: `classes.directory`
 imports `ldb` at module level, so every import here is deliberately inside a
 function. The dc marker only skips at run time, after collection has already
-imported the module. See HardenSamba/samba-adws#4.
+imported the module. See HardenSamba/Harden-Box-For-Samba-AD-ADWS#4.
 """
 from __future__ import annotations
 

@@ -1,6 +1,6 @@
 [Unit]
 Description=Samba AD - Active Directory Web Services (ADWS, port 9389/tcp)
-Documentation=https://github.com/HardenSamba/samba-adws
+Documentation=https://github.com/HardenSamba/Harden-Box-For-Samba-AD-ADWS
 After=samba-ad-dc.service network-online.target
 Wants=network-online.target
 Requires=samba-ad-dc.service

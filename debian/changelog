@@ -1,3 +1,14 @@
+samba-adws (1.0.2) unstable; urgency=medium
+
+  * Point the package metadata, the unit's Documentation= and the
+    documentation at the repository's actual address,
+    github.com/HardenSamba/Harden-Box-For-Samba-AD-ADWS. Homepage, Vcs-Git,
+    Vcs-Browser, the copyright Source, the issue links and the clone
+    commands all named HardenSamba/samba-adws, the repository's former
+    name. No change to the service itself.
+
+ -- HardenSamba <hardensamba@users.noreply.github.com>  Fri, 04 Dec 2026 12:00:00 +0000
+
 samba-adws (1.0.1) unstable; urgency=medium
 
   * Ship the Samba CLDAP advertisement patch and "samba-adws patch-samba",

@@ -1,7 +1,7 @@
 Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
 Upstream-Name: samba-adws
 Upstream-Contact: HardenSamba <https://github.com/HardenSamba>
-Source: https://github.com/HardenSamba/samba-adws
+Source: https://github.com/HardenSamba/Harden-Box-For-Samba-AD-ADWS
 Comment:
  The repository's README names "synetis" as the licence and publishes no
  licence text. This file records that as it stands rather than inventing
