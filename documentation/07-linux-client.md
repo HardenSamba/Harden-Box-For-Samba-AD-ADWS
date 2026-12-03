@@ -17,7 +17,7 @@ machine keytab, or a password argument. Use the domain controller's FQDN so
 GSSAPI can request its `host/<fqdn>` service principal.
 
 Authentication and authorization are now bound.
-[Issue #8](https://github.com/HardenSamba/samba-adws/issues/8) removed the SYSTEM
+[Issue #8](https://github.com/HardenSamba/Harden-Box-For-Samba-AD-ADWS/issues/8) removed the SYSTEM
 session: the server opens each request-time `SamDB` under the session the GSSAPI
 handshake authenticated, and refuses the connection if no session was negotiated
 rather than falling back to SYSTEM. **Writes are enforced as that principal** —
@@ -29,7 +29,7 @@ and allowed as SYSTEM. It asserts that the write is refused, not which error tex
 Samba returns, and it is skipped wherever no DC is provisioned.
 
 One authorization gap remains, tracked by
-[issue #17](https://github.com/HardenSamba/samba-adws/issues/17): **reads are not
+[issue #17](https://github.com/HardenSamba/Harden-Box-For-Samba-AD-ADWS/issues/17): **reads are not
 attribute-filtered**. Samba applies read-side ACL filtering (`acl_read`) in its
 LDAP frontend, not on a directly opened local `SamDB`, so a caller can read
 attributes their ACLs would hide over LDAP. Reads run as the caller (never

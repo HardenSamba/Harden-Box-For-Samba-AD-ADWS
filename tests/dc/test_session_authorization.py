@@ -20,7 +20,7 @@ created by the fixture and deleted by it, so a failed run leaves the domain as
 it found it. Reads are deliberately not asserted on: `acl_read` runs in Samba's
 LDAP frontend and not on a directly opened local `SamDB`, so a read here runs as
 the caller but is not attribute-filtered. That gap is
-[#17](https://github.com/HardenSamba/samba-adws/issues/17), not this test.
+[#17](https://github.com/HardenSamba/Harden-Box-For-Samba-AD-ADWS/issues/17), not this test.
 
 Skipped wherever there is no directory. `tests/conftest.py` does the skipping.
 """

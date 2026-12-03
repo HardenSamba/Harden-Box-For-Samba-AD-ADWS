@@ -27,7 +27,7 @@ One handler = one file in [classes/handlers/](../classes/handlers/). It processe
 > routing, offline) and `tests/dc/test_member_write_flags.py` (LDB flags).
 > A `GroupHandler` registered under the key `Groups` used to sit beside this
 > path; it was unreachable by any real client and has been removed
-> (see [samba-adws#4](https://github.com/HardenSamba/samba-adws/issues/4)).
+> (see [samba-adws#4](https://github.com/HardenSamba/Harden-Box-For-Samba-AD-ADWS/issues/4)).
 
 ### WS-Enumeration (paginated search)
 

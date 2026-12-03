@@ -17,7 +17,7 @@ admin parity battery **18/18**. The 2 remaining gaps are not server bugs
 (see [Known limitations](#known-limitations)).
 
 > **Authorization status:**
-> [#8](https://github.com/HardenSamba/samba-adws/issues/8) removed the SYSTEM
+> [#8](https://github.com/HardenSamba/Harden-Box-For-Samba-AD-ADWS/issues/8) removed the SYSTEM
 > session: each request opens `SamDB` under the caller's authenticated GSSAPI
 > session, and a connection with no negotiated session is refused rather than run
 > as SYSTEM. **Writes are enforced** as that principal — Samba's local `acl`
@@ -28,7 +28,7 @@ admin parity battery **18/18**. The 2 remaining gaps are not server bugs
 > filtering runs only in its LDAP frontend, so a directly opened `SamDB` returns
 > attributes a caller's ACLs would hide over LDAP. Reads run as the caller, never
 > SYSTEM, but do not enforce per-attribute read rights —
-> [#17](https://github.com/HardenSamba/samba-adws/issues/17) tracks that gap.
+> [#17](https://github.com/HardenSamba/Harden-Box-For-Samba-AD-ADWS/issues/17) tracks that gap.
 
 ---
 
@@ -70,7 +70,7 @@ its own `debian/`, `apt` resolves the dependencies, and the result installs,
 upgrades and removes like anything else on the controller.
 
 ```bash
-git clone https://github.com/HardenSamba/samba-adws.git && cd samba-adws
+git clone https://github.com/HardenSamba/Harden-Box-For-Samba-AD-ADWS.git && cd Harden-Box-For-Samba-AD-ADWS
 dpkg-buildpackage -us -uc -b
 sudo apt install ../samba-adws_*.deb
 ```
@@ -94,7 +94,7 @@ package:
 installer puts the same files at the same paths as the package, as `root`:
 
 ```bash
-cd samba-adws          # the cloned directory
+cd Harden-Box-For-Samba-AD-ADWS          # the cloned directory
 sudo tools/installation/install.sh
 ```
 
@@ -162,10 +162,10 @@ typed errors, and server-only actions are documented in
 
 > **Authorization:** the server executes directory operations under the caller's
 > authenticated session, not SYSTEM
-> ([#8](https://github.com/HardenSamba/samba-adws/issues/8)). Writes are
+> ([#8](https://github.com/HardenSamba/Harden-Box-For-Samba-AD-ADWS/issues/8)). Writes are
 > ACL-enforced as that principal; reads run as the caller but are not
 > attribute-filtered by Samba's `acl_read`
-> ([#17](https://github.com/HardenSamba/samba-adws/issues/17)), so do not infer
+> ([#17](https://github.com/HardenSamba/Harden-Box-For-Samba-AD-ADWS/issues/17)), so do not infer
 > read rights from a successful read.
 
 ---

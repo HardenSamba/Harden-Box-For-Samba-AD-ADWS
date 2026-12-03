@@ -337,14 +337,14 @@ or, on the server side:
 ### Cause
 
 For a **write**, this error now reflects the caller's real rights.
-[Issue #8](https://github.com/HardenSamba/samba-adws/issues/8) opens the
+[Issue #8](https://github.com/HardenSamba/Harden-Box-For-Samba-AD-ADWS/issues/8) opens the
 request-time `SamDB` under the caller's GSSAPI session, so Samba's local `acl`
 module denies a create, modify, delete, rename or password reset the principal
 lacks the right for — the same result as direct LDAP. An `InsufficientAccessRights`
 on a write is therefore a genuine authorization decision, not an artefact.
 
 For a **read**, the error is still not a reliable rights signal.
-[Issue #17](https://github.com/HardenSamba/samba-adws/issues/17) tracks the one
+[Issue #17](https://github.com/HardenSamba/Harden-Box-For-Samba-AD-ADWS/issues/17) tracks the one
 remaining gap: Samba applies read-side ACL filtering (`acl_read`) in its LDAP
 frontend, not on a directly opened local `SamDB`, so a read runs as the caller
 but is not attribute-filtered. A successful read may return attributes the

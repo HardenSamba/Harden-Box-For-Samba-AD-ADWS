@@ -5,9 +5,9 @@ Maintainer: HardenSamba <hardensamba@users.noreply.github.com>
 Build-Depends: debhelper-compat (= 13), dh-python, python3
 Standards-Version: 4.6.2
 Rules-Requires-Root: no
-Homepage: https://github.com/HardenSamba/samba-adws
-Vcs-Git: https://github.com/HardenSamba/samba-adws.git
-Vcs-Browser: https://github.com/HardenSamba/samba-adws
+Homepage: https://github.com/HardenSamba/Harden-Box-For-Samba-AD-ADWS
+Vcs-Git: https://github.com/HardenSamba/Harden-Box-For-Samba-AD-ADWS.git
+Vcs-Browser: https://github.com/HardenSamba/Harden-Box-For-Samba-AD-ADWS
 
 Package: samba-adws
 Architecture: all

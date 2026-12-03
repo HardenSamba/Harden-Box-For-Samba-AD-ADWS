@@ -98,8 +98,8 @@ The repository carries its own `debian/`, so the service installs the way
 anything else on a Debian controller does, and `apt` resolves the dependencies.
 
 ```bash
-git clone https://github.com/HardenSamba/samba-adws.git
-cd samba-adws
+git clone https://github.com/HardenSamba/Harden-Box-For-Samba-AD-ADWS.git
+cd Harden-Box-For-Samba-AD-ADWS
 dpkg-buildpackage -us -uc -b          # needs debhelper and dh-python
 sudo apt install ../samba-adws_*.deb
 ```
@@ -197,8 +197,8 @@ first.
 ## 4. From a checkout: the installer script
 
 ```bash
-git clone https://github.com/HardenSamba/samba-adws.git
-cd samba-adws
+git clone https://github.com/HardenSamba/Harden-Box-For-Samba-AD-ADWS.git
+cd Harden-Box-For-Samba-AD-ADWS
 sudo tools/installation/install.sh
 ```
 
@@ -321,7 +321,7 @@ Installed from a checkout with the script:
 
 ```bash
 sudo tools/installation/install.sh --uninstall        # stops and removes the service, the command, the code under /usr/share/samba-adws and the configuration file; keeps the logs, leaves the SPN
-sudo rm -rf samba-adws                # the clone, if desired
+sudo rm -rf Harden-Box-For-Samba-AD-ADWS                # the clone, if desired
 sudo ufw delete allow 9389/tcp        # if you opened it
 ```
 
