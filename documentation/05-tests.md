@@ -251,8 +251,10 @@ real `ActiveDirectory` module, against the server on the Samba DC.
   deletion (`-Recursive`), `Search-ADAccount` (-AccountDisabled/-Inactive/
   -LockedOut), `Get-AD*|Set-AD*` pipeline, `Get-ADUser -Properties *`.
 - ⚠️ `Set-ADAccountPassword` **self-service change** (old→new):
-  fails on the Samba side (`Failed to obtain remote address for the LDAP client`).
-  The administrator reset works. See [known limitations](01-architecture.md#known-limitations).
+  failed on the Samba side (`Failed to obtain remote address for the LDAP client`).
+  Fixed since: the handler supplies the `remoteAddress` opaque Samba asks for, see
+  [01-architecture.md](01-architecture.md#password-change-with-the-old-password).
+  `tests/dc/test_move_and_change_password.py` covers it on a DC.
 - ⚠️ `Stress` test (50 parallel requests): a limitation of the harness
   (`ForEach-Object -Parallel` is missing from Windows PowerShell 5.1), not of the server.
 
@@ -269,7 +271,10 @@ WS-Addressing namespace (`wsa`, not `wst`), fixed in `handlers/create.py`.
 
 **Other parity fixes.** `Rename-ADObject`/`Move-ADObject` arrive as a
 Put modifying `relativeDistinguishedName`/`container-hierarchy-parent`, handled
-as an LDB modrdn (`db.rename`) in `handlers/modify.py`. Recursive deletion
+as an LDB modrdn (`db.rename`) in `handlers/modify.py`. The half the Put leaves out
+is taken from the object's parsed name (`classes/directory/rename_target.py`), so it
+stays escaped: up to 1.0.2 a move rebuilt the relative name from its unescaped value,
+and an object named `a+b, c` could not be moved ("unable to parse dn string"). Recursive deletion
 (`Remove-AD* -Recursive`) honours the tree-delete control in
 `handlers/delete.py`. Filters with a bare NOT operand (`(!attr=val)`, sent
 by `Search-ADAccount`, tolerated by AD but rejected by ldb) are normalised to

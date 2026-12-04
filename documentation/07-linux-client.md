@@ -361,7 +361,9 @@ mistake rather than an instruction.
 
 `rename` sends only the half that changed: give `new_rdn` to rename in place,
 `new_parent` to move, or both. The server keeps the object's current value for
-whichever key is absent, so one signature covers rename, move, and both. They
+whichever key is absent, so one signature covers rename, move, and both. It
+keeps that value escaped (from 1.0.3; a 1.0.2 server cannot move an object whose
+name holds `+` or `,` this way). They
 are keyword-only because a bare second string is not self-evidently a name
 rather than a container, and passing one for the other would silently move an
 object instead of renaming it. Passing neither is refused, and so is a half that

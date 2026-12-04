@@ -1,3 +1,19 @@
+samba-adws (1.0.3) UNRELEASED; urgency=medium
+
+  * Keep an object's relative name escaped when a Put moves it without
+    renaming it. Move-ADObject sends only the new parent, and the server
+    rebuilt the name from its unescaped value, so an object whose name holds
+    `+`, `,` or another special character could not be moved ("unable to
+    parse dn string").
+  * Let Set-ADAccountPassword change a password with the old one. Samba's
+    password_hash module refused every such change on the server's local
+    connection ("Failed to obtain remote address for the LDAP client while
+    changing the password"); the handler now sets the remoteAddress opaque
+    it asks for. The authentication log records the change with no client
+    address.
+
+ -- HardenSamba <hardensamba@users.noreply.github.com>  Fri, 04 Dec 2026 18:00:00 +0000
+
 samba-adws (1.0.2) unstable; urgency=medium
 
   * Point the package metadata, the unit's Documentation= and the

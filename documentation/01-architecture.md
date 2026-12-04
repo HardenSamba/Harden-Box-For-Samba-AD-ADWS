@@ -154,9 +154,30 @@ The `ActiveDirectory` PowerShell module sends Get requests in **two forms depend
 
 The detection lives in `classes/parsing/context.py` (`is_imda`), and each handler picks the matching rendering.
 
+## Password change with the old password
+
+`Set-ADAccountPassword` with the old and the new password reaches
+`ChangePassword` ([`change_password.py`](../classes/handlers/change_password.py)), which removes
+the old `unicodePwd` and adds the new one in one modify, on the caller's own connection, so
+Samba's `acl` module checks the caller's *User-Change-Password* right and `password_hash` checks
+the old password, the history, the complexity and the minimum age.
+
+On that path (a user change, not a reset, with no password-change control from SAMR),
+`password_hash` writes an authentication-log entry for the change, with the client address it
+reads from the connection's `remoteAddress` opaque. Samba's LDAP server sets that opaque on its
+own connections; a local `SamDB` has none, and up to 1.0.2 every change failed with
+`Failed to obtain remote address for the LDAP client while changing the password`.
+
+The handler therefore sets `remoteAddress` to a string before the modify. Python cannot build the
+`tsocket_address` Samba expects, and a string is not one: Samba 4.22 reads the opaque with
+`talloc_get_type()`, which returns NULL for it, so the change proceeds and the authentication log
+records it with no client address (`NULL` in the text log, `null` in the JSON one). Every other
+reader of that opaque in Samba 4.22 (`audit_log`, `group_audit_log`, `rootdse`) uses
+`talloc_get_type()` as well and treats it as absent. This reading of Samba's sources is ours, not
+a documented interface: check it again when moving to another Samba release.
+
 ## Known limitations
 
-- **Self-service password change** (`Set-ADAccountPassword` with old + new) is not supported: on this path the Samba `password_hash` module requires the client network address (`remoteAddress`), which cannot be supplied over a local `SamDB` connection (a `tsocket_address` cannot be built from Python). The **administrative reset** (`-Reset`) works. Possible approach: an authenticated `ldapi://` connection, or delegation of the GSSAPI client identity.
 - **Inter-domain and inter-forest trusts** are not supported (the code assumes a single local domain).
 - **Binary attributes** are partially supported (the most common ones, `objectGUID`, `objectSid` and `nTSecurityDescriptor`, work; custom binary attributes from schema extensions are rendered as raw base64).
 - **Extended LDAP pagination**: client-side `PagedResults` controls are accepted, but the server performs a single full `search()` and paginates in the handler.
