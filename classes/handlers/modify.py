@@ -4,6 +4,7 @@ import ldb
 from src.soap.namespaces import WST
 
 from classes.directory.ldap_attr_builder import LdapAttrBuilder
+from classes.directory.rename_target import rename_target
 from classes.handlers.base import BaseHandler
 from classes.parsing.body_parser import BodyParser
 from classes.parsing.context import RequestContext
@@ -53,9 +54,8 @@ class ModifyHandler(BaseHandler):
         if not moves:
             return dn, attrs
         parsed = ldb.Dn(self.db.db, dn)
-        rdn = moves.get(_RENAME_KEYS[0]) or f"{parsed.get_rdn_name()}={parsed.get_rdn_value()}"
-        parent = moves.get(_RENAME_KEYS[1]) or str(parsed.parent())
-        new_dn = ldb.Dn(self.db.db, f"{rdn},{parent}")
+        new_dn = rename_target(self.db.db, parsed,
+                               moves.get(_RENAME_KEYS[0]), moves.get(_RENAME_KEYS[1]))
         self.db.db.rename(parsed, new_dn)
         self.logger.info(f"[MODIFY] Renamed {dn} -> {new_dn}")
         return str(new_dn), attrs

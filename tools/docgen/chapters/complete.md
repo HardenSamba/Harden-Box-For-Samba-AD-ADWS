@@ -9370,7 +9370,11 @@ chacun un attribut `Operation` valant `add`, `delete` ou `replace`
 1. `_apply_rename` (`modify.py:48-61`) : si le `ModifyRequest` touche
   `relativeDistinguishedName` ou `container-hierarchy-parent`, ce n'est pas
   une modification d'attribut mais un `modrdn`. Un `ldb.rename` est exécuté,
-  les deux clés sont retirées du lot et le nouveau DN devient la cible.
+  les deux clés sont retirées du lot et le nouveau DN devient la cible. La
+  moitié absente est reprise du DN analysé de l'objet
+  (`classes/directory/rename_target.py`, depuis 1.0.3), donc reste échappée :
+  jusqu'en 1.0.2, un déplacement seul recomposait le RDN non échappé et
+  échouait sur un nom contenant `+` ou `,`.
 2. `_modify_attrs` (`modify.py:64-71`) : les changements restants sont
   compilés en `ldb.Message` par `LdapAttrBuilder.build_message` avec le
   drapeau par défaut `FLAG_MOD_REPLACE`, puis appliqués par `samdb.modify`.
@@ -10418,9 +10422,13 @@ connexion `SamDB` locale, car un `tsocket_address` ne se construit pas
 depuis Python. Le **reset administrateur** (`-Reset`), lui, ne passe pas par
 ce chemin et fonctionne, statut `Pass` dans le même relevé.
 
-Les pistes de contournement identifiées, aucune n'étant implémentée : passer
-par une connexion `ldapi://` authentifiée, ou déléguer l'identité GSSAPI du
-client jusqu'à la couche LDAP.
+Les pistes de contournement envisagées alors : passer par une connexion
+`ldapi://` authentifiée, ou déléguer l'identité GSSAPI du client jusqu'à la
+couche LDAP. **Corrigé en 1.0.3** par une voie plus simple : le gestionnaire
+pose lui-même l'opaque `remoteAddress` (une chaîne) avant la modification.
+Samba la lit avec `talloc_get_type()`, n'y reconnaît pas un `tsocket_address`
+et journalise donc le changement sans adresse client, mais ne le refuse plus
+(`documentation/01-architecture.md`, « Password change with the old password »).
 
 ### Appartenances de groupe
 
@@ -10758,7 +10766,7 @@ Deux chemins secondaires complètent la carte :
 | Rôles FSMO exposés par `GetADDomain` | `fSMORoleOwner` réels | tous pointés sur le DC local |
 | Découverte des syntaxes | schéma AD interrogé | tables statiques uniquement |
 | Fautes typées WS-* | levées selon le cas | `TypedFaults` jamais appelé |
-| Changement self-service de mot de passe | supporté | **échoue** (`remoteAddress` Samba) |
+| Changement self-service de mot de passe | supporté | échouait jusqu'en 1.0.2 (`remoteAddress` Samba) ; supporté en 1.0.3 |
 
 # Partie VIII. Traces de bout en bout et diagnostic
 
@@ -11990,7 +11998,9 @@ du client (`remoteAddress`) sur ce chemin, information qu'une connexion
 `ChangePasswordFault` par `custom_action_fault`
 (`classes/handlers/change_password.py:27-29`). Le **reset administrateur
 fonctionne** ; c'est le seul écart fonctionnel connu et documenté sur le
-périmètre validé.
+périmètre validé. **Corrigé en 1.0.3** : le gestionnaire pose l'opaque
+`remoteAddress` que Samba exige (`documentation/01-architecture.md`,
+« Password change with the old password »).
 
 ## Scénario 4 : un échec authentifié — anatomie d'une faute
 
@@ -12258,7 +12268,7 @@ côté Windows, couche à suspecter, vérification, correction.
 | `Invalid or expired enumeration context` | forking | Pull arrivé sur une autre connexion | conserver la connexion, ou persister le cache |
 | scope ignoré, recherche trop large | scope | valeur `<adlq:Scope>` hors `Base`/`OneLevel`/`Subtree` | comparer insensiblement à la casse |
 | `Insufficient access rights` | AD | reproduire en LDAP direct (`ldbedit`) | droit AD manquant, pas un bug ADWS |
-| `Failed to obtain remote address` | Samba | changement self-service de mot de passe | utiliser `-Reset` (limite connue) |
+| `Failed to obtain remote address` | Samba | changement self-service de mot de passe | serveur 1.0.2 ou antérieur : passer en 1.0.3, ou utiliser `-Reset` |
 
 Le cas du scope mérite un mot : `scope_map` n'accepte que les trois clés
 exactes `Base`, `OneLevel`, `Subtree` et retombe silencieusement sur

@@ -1,7 +1,7 @@
 name: samba-adws
 summary: Active Directory Web Services for Samba, so Windows tooling can manage the
   domain.
-version: 1.0.2
+version: 1.0.3
 language:
   primary: python
   exceptions:

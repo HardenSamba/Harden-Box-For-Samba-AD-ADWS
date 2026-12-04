@@ -13,8 +13,10 @@ as if it were facing a Microsoft AD (ADAC needs the DC to advertise ADWS, see
 > without giving up the existing PowerShell tooling.
 
 **Validated status** (8 June 2026, real Windows 11 client -> Samba DC): official suite **26/28**,
-admin parity battery **18/18**. The 2 remaining gaps are not server bugs
-(see [Known limitations](#known-limitations)).
+admin parity battery **18/18**. Of the 2 remaining gaps, the self-service password change was a
+server defect, fixed since (it needed a `remoteAddress` opaque, see
+[01-architecture.md](documentation/01-architecture.md#password-change-with-the-old-password)); the
+other is the harness (see [Known limitations](#known-limitations)).
 
 > **Authorization status:**
 > [#8](https://github.com/HardenSamba/Harden-Box-For-Samba-AD-ADWS/issues/8) removed the SYSTEM
@@ -299,7 +301,7 @@ Get-ADUser -Filter "Department -eq 'QA'" | Set-ADUser -Description 'updated'
 
 ## Known limitations
 
-**None of these points is a server bug:**
+**Neither point is a server bug:**
 
 1. **Automatic discovery needs the Samba patch.** ADAC (`dsac.exe`), and cmdlets run **without
    `-Server`**, locate a controller with `DS_WEB_SERVICE_REQUIRED`, and stock Samba does not set the
@@ -311,11 +313,7 @@ Get-ADUser -Filter "Department -eq 'QA'" | Set-ADUser -Description 'updated'
    `sudo samba-adws patch-samba` does the rebuild ([08-adac.md](documentation/08-adac.md)).
    Fallbacks without the patch: ADUC (`dsa.msc`, LDAP) for the GUI, PowerShell `-Server` on the
    CLI. Details: [06-depannage § 7](documentation/06-depannage.md#7-unable-to-find-a-default-server).
-2. **Self-service password change** (`Set-ADAccountPassword`, old → new):
-   fails on the Samba side (`Failed to obtain remote address for the LDAP client`). Samba's
-   `password_hash` module requires a `remoteAddress` that a local `SamDB` connection cannot
-   provide. **The administrative reset (`-Reset`) works.**
-3. **`Stress` phase** of the test suite: `ForEach-Object -Parallel` does not exist in Windows
+2. **`Stress` phase** of the test suite: `ForEach-Object -Parallel` does not exist in Windows
    PowerShell 5.1 (a limitation of the harness, not of the server). Run it under PowerShell 7+, or
    use `-SkipStress`.
 

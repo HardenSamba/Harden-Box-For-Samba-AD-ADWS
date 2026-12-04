@@ -1212,7 +1212,9 @@ locale ne porte pas, et qu'on ne peut pas fabriquer depuis Python (un
 `ChangePasswordFault` par `custom_action_fault`
 (`classes/handlers/change_password.py:27-29`). Le **reset administrateur
 fonctionne** ; c'est le seul écart fonctionnel connu et documenté sur le
-périmètre validé.
+périmètre validé. **Corrigé en 1.0.3** : le gestionnaire pose l'opaque
+`remoteAddress` que Samba exige (`documentation/01-architecture.md`,
+« Password change with the old password »).
 
 # Scénario 4 : un échec authentifié — anatomie d'une faute
 
@@ -1477,7 +1479,7 @@ Windows, couche à suspecter, vérification, correction.
 | `Invalid or expired enumeration context` | forking | Pull arrivé sur une autre connexion | conserver la connexion, ou persister le cache |
 | scope ignoré, recherche trop large | scope | valeur `<adlq:Scope>` hors `Base`/`OneLevel`/`Subtree` | comparer insensiblement à la casse |
 | `Insufficient access rights` | AD | reproduire en LDAP direct (`ldbedit`) | droit AD manquant, pas un bug ADWS |
-| `Failed to obtain remote address` | Samba | changement self-service de mot de passe | utiliser `-Reset` (limite connue) |
+| `Failed to obtain remote address` | Samba | changement self-service de mot de passe | serveur 1.0.2 ou antérieur : passer en 1.0.3, ou utiliser `-Reset` |
 
 Le cas du scope mérite un mot : `scope_map` n'accepte que les trois clés
 exactes `Base`, `OneLevel`, `Subtree` et retombe silencieusement sur
