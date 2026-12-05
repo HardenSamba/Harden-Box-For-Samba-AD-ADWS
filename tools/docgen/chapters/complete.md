@@ -1987,7 +1987,7 @@ traite chaque connexion de manière identique quel que soit l'URI demandé.
 La démonstration tient en trois observations vérifiables :
 
 1. Le `ViaRecord` du préambule (code `0x02`) est **lu et journalisé,
-  jamais comparé** : `classes/server/protocol.py:45-46` se contente d'écrire
+  jamais comparé** : `classes/server/protocol.py:49-50` se contente d'écrire
   `[PREAMBLE]... ViaRecord received from client`. Aucune extraction de
   chemin, aucune table d'endpoints.
 2. L'en-tête WS-Addressing `<a:To>` n'est **pas extrait** par le
@@ -2225,10 +2225,10 @@ SOAP 1.2 et le modèle de données `[MS-ADDM]`.
 | Phase | Contenu | Code du projet |
 |---|---|---|
 | 1 | Établissement TCP sur 9389 | `classes/server/server.py:25-32` |
-| 2 | Préambule NMF (4 records) | `classes/server/protocol.py:31-67` |
-| 3 | Upgrade sécurité GSSAPI | `classes/server/protocol.py:69-105` |
-| 4 | Messages applicatifs scellés | `classes/server/protocol.py:107-181` |
-| 5 | Fermeture (`EndRecord`) | `classes/server/protocol.py:170-173` |
+| 2 | Préambule NMF (4 records) | `classes/server/protocol.py:35-73` |
+| 3 | Upgrade sécurité GSSAPI | `classes/server/protocol.py:75-122` |
+| 4 | Messages applicatifs scellés | `classes/server/protocol.py:124-202` |
+| 5 | Fermeture (`EndRecord`) | `classes/server/protocol.py:189-192` |
 
 > **Attention à la numérotation.** Le code et les journaux emploient une
 > numérotation **à trois phases**, et non à cinq : la docstring de
@@ -2258,28 +2258,46 @@ fait échouer tout redémarrage avec `EADDRINUSE`
 (`classes/server/server.py:25-32`).
 
 Dès l'`accept`, `socketserver` **fork** un processus enfant qui exécute
-`ConnectionHandler.handle` (`classes/server/connection.py:27`). Le premier
+`ConnectionHandler.handle` (`classes/server/connection.py:29`). Le premier
 acte de ce handler est de poser un délai d'attente de 10 secondes sur la
-socket (`classes/server/connection.py:39`), puis d'envelopper la socket dans
-un `SocketStream` (`src/nettcp/stream/socket.py:19`).
+socket (`HANDSHAKE_TIMEOUT`, `classes/server/connection.py:19` et `:33`),
+puis d'envelopper la socket dans un `SocketStream`
+(`src/nettcp/stream/socket.py:18`).
 
-> **Piège vérifié dans le code.** `SocketStream.read(count)` appelle
-> `self._socket.setblocking(1)` (`src/nettcp/stream/socket.py:32`), et
-> `SocketStream.write` fait de même (`src/nettcp/stream/socket.py:51`). En
-> Python, `setblocking(True)` est **strictement équivalent à
-> `settimeout(None)`** : le délai posé ligne 39 de `connection.py` est donc
-> **annulé dès la première lecture ou écriture de record**. En pratique la
-> socket est purement bloquante pour toute la durée de la session, et la
-> branche `except socket_timeout` de `classes/server/protocol.py:115`, ainsi
-> que l'`EndRecord` qu'elle émet, n'est jamais empruntée par ce chemin. La
-> variante `read(None)` bascule au contraire en non bloquant et s'appuie sur
-> un `select.select` **sans timeout** (`src/nettcp/stream/socket.py:26-30`),
-> ce qui revient au même : attente indéfinie. Conséquence en cascade : les
-> deux seuls garde-fous temporels du serveur, le `settimeout(10)` de
-> `connection.py:39` et le `settimeout(2)` de `protocol.py:164`, sont **tous
-> les deux inopérants**, le premier parce qu'il est écrasé, le second parce
-> qu'il vise un attribut inexistant (voir phase 5). Une connexion qui ne dit
-> plus rien immobilise son processus enfant indéfiniment.
+> **Deux délais, avant et après l'authentification.** `SocketStream.read`
+> lit par `self._socket.recv` (`src/nettcp/stream/socket.py:25` et `:28`)
+> sans changer le mode de la socket : le délai posé sur la socket s'applique
+> donc à chaque lecture. Les 10 secondes ne couvrent que le préambule et la
+> négociation GSSAPI. Dès que `identity.required` a produit une session
+> (`classes/server/connection.py:66`), `_serve` remplace ce délai par
+> `ServerConfig.timeout`, 300 secondes par défaut
+> (`classes/server/connection.py:69`, `classes/server/config.py:20`) : c'est
+> le délai d'inactivité d'une session authentifiée, le silence toléré entre
+> deux messages, donc entre deux cmdlets. Quand une lecture de la phase 4
+> expire, la branche `except socket_timeout` de
+> `classes/server/protocol.py:132` émet un `EndRecord`
+> (`classes/server/protocol.py:138`) et la connexion se termine ; le
+> processus enfant sort, et avec lui les contextes d'énumération qu'il
+> détenait (global de module de `src/enumeration/enumeration.py`). En phases
+> 2 et 3, l'expiration tombe dans le `except Exception` de `handle_preamble`
+> ou de `handle_security` (`classes/server/protocol.py:71-73`, `:120-122`) :
+> la connexion se ferme sans `EndRecord`. Le `settimeout(2)` de
+> `classes/server/protocol.py:183` reste, lui, inopérant, parce qu'il vise
+> un attribut inexistant (voir phase 5). Jusqu'à samba-adws 1.0.3, les 10
+> secondes valaient pour toute la connexion : un client PowerShell resté
+> muet plus de 10 s entre deux cmdlets voyait sa requête suivante refusée («
+> Broken pipe » côté client, ou session terminée), et une recherche lue
+> lentement perdait son contexte d'énumération. C'est ce qui a été constaté
+> sur le contrôleur de laboratoire avec samba-adws 1.0.3 et le module
+> PowerShell SambaAD. Côté WCF, le `receiveTimeout` de `NetTcpBinding` (10
+> minutes par défaut) est le délai d'inactivité d'une session, et
+> `channelInitializationTimeout` (30 secondes) borne le handshake ; ici,
+> seules les lectures sont bornées, une à une. Chaque session inactive garde
+> son processus enfant, environ 35 Mo mesurés sur le DC de laboratoire ;
+> `max_children` de `socketserver.ForkingMixIn` reste à sa valeur par
+> défaut, 40. Dès que 40 enfants sont actifs, la boucle `serve_forever`
+> attend dans `collect_children` qu'un enfant se termine avant d'accepter
+> une nouvelle connexion.
 
 ### Phase 2 — Préambule NMF
 
@@ -2304,7 +2322,7 @@ exactement :
 > vérifiée*. Que le module PowerShell `ActiveDirectory` émette exactement
 > les mêmes octets, en particulier `Encoding = 8`, est une **déduction** :
 > le serveur ne journalise pas les valeurs reçues (il ne journalise que le
-> type de record, `classes/server/protocol.py:41-48`) et aucune capture
+> type de record, `classes/server/protocol.py:45-52`) et aucune capture
 > réseau n'est versionnée. La déduction s'appuie sur deux faits observables
 > : les sessions réelles aboutissent, et les charges reçues commencent bien
 > par un bloc de dictionnaire de session (`build_dictionary`,
@@ -2342,7 +2360,7 @@ SINGLETON_SIZED=4`.
 > annonçant un encodage SOAP 1.1 ferait échouer la coercition `as_enum('B',
 > KnownEncoding)` (`src/nettcp/nmf.py:153-170`, `321-325`) sur un
 > `ValueError`, capté par le `except Exception` de
-> `classes/server/protocol.py:65`, connexion fermée sans réponse. Le module
+> `classes/server/protocol.py:71`, connexion fermée sans réponse. Le module
 > `ActiveDirectory` n'emprunte jamais ce chemin : il parle SOAP 1.2 binaire
 > avec dictionnaire.
 
@@ -2356,34 +2374,34 @@ SINGLETON_SIZED=4`.
 > de `src/nettcp/nmf.py`.
 
 Côté serveur, `ProtocolHandler.handle_preamble`
-(`classes/server/protocol.py:31`) boucle sur `nmf.Record.parse_stream` et se
+(`classes/server/protocol.py:35`) boucle sur `nmf.Record.parse_stream` et se
 contente de **journaliser** les codes `0x00`, `0x01`, `0x02`, `0x03` (lignes
-41-48). Il ne répond rien. Deux records seulement terminent la phase :
+45-52). Il ne répond rien. Deux records seulement terminent la phase :
 
 - `0x09` `UpgradeRequestRecord` : mémorisé dans `self.pending_upgrade` et
-  rendu à la phase suivante (`classes/server/protocol.py:49-54`) ;
+  rendu à la phase suivante (`classes/server/protocol.py:53-58`) ;
 - `0x0c` `PreambleEndRecord` : le serveur répond immédiatement
   `PreambleAckRecord` (`0x0b`) et termine le préambule
-  (`classes/server/protocol.py:55-60`).
+  (`classes/server/protocol.py:59-64`).
 
 > **Il n'existe aucun chemin de session en clair.** On pourrait croire que
 > la branche `0x0c` ouvre une session sans chiffrement. Ce n'est pas le cas
 > : `ConnectionHandler.handle` appelle `handle_security`
 > inconditionnellement après le préambule
-> (`classes/server/connection.py:50`), et `handle_security` lit alors le
+> (`classes/server/connection.py:63`), et `handle_security` lit alors le
 > record suivant et **exige** un `0x09`
-> (`classes/server/protocol.py:78-86`). Un client qui terminerait son
+> (`classes/server/protocol.py:84-92`). Un client qui terminerait son
 > préambule par `PreambleEndRecord` sans demander d'upgrade recevrait son
 > `PreambleAckRecord` puis verrait la connexion se fermer. Le chiffrement
 > GSSAPI est donc structurellement obligatoire dans cette implémentation.
 
 Tout autre code produit un avertissement et un `return False`
-(`classes/server/protocol.py:61-63`), et la connexion est **fermée sans
-aucune réponse** (`classes/server/connection.py:45-47`). Notons que le code
+(`classes/server/protocol.py:65-67`), et la connexion est **fermée sans
+aucune réponse** (`classes/server/connection.py:60-62`). Notons que le code
 `0x04` (`ExtensibleEncodingRecord` de `[MS-NMF]`) n'est **pas déclaré** dans
 `src/nettcp/nmf.py` : son arrivée lèverait un `KeyError` dans
 `Record.parse_stream` (`src/nettcp/nmf.py:262`), capté par le `except
-Exception` de `classes/server/protocol.py:65`, même issue, connexion fermée.
+Exception` de `classes/server/protocol.py:71`, même issue, connexion fermée.
 
 ### Phase 3 — Upgrade de sécurité GSSAPI/SPNEGO
 
@@ -2398,9 +2416,9 @@ Le déroulé exact, ancré dans le code :
 
 1. Le serveur émet `UpgradeResponseRecord` (`0x0A`, un octet nu : la
   classe n'a aucun champ, `src/nettcp/nmf.py:336-337`) via
-  `classes/server/protocol.py:92`.
+  `classes/server/protocol.py:107`.
 2. Il remplace son flux par un `GENSECStream`
-  (`classes/server/protocol.py:96`), qui enveloppe lui-même un
+  (`classes/server/protocol.py:111`), qui enveloppe lui-même un
   `NegotiateStream` (`src/nettcp/stream/gssapi.py:89`).
 3. `negotiate_server` lit d'abord un jeton client
   (`src/nettcp/stream/gssapi.py:105`), puis démarre un contexte serveur
@@ -2457,7 +2475,7 @@ voient pas.
 > copier-coller (`src/nettcp/stream/gssapi.py:20-78`). Elles ne se
 > déclenchent jamais parce que `ProtocolHandler.handle_security` appelle
 > explicitement `negotiate_server` avant tout échange
-> (`classes/server/protocol.py:97`) ; si elles se déclenchaient, elles
+> (`classes/server/protocol.py:112`) ; si elles se déclenchaient, elles
 > lèveraient un `AttributeError`.
 
 Trois points de vigilance opérationnels :
@@ -2500,7 +2518,7 @@ Trois points de vigilance opérationnels :
 
 ### Phase 4 — Messages applicatifs scellés
 
-`handle_messages` (`classes/server/protocol.py:107`) boucle indéfiniment sur
+`handle_messages` (`classes/server/protocol.py:124`) boucle indéfiniment sur
 `nmf.Record.parse_stream`. Trois codes sont acceptés :
 
 | Code | Record | Traitement |
@@ -2540,7 +2558,7 @@ charge chiffrée à l'intérieur ; c'est **le record entier**, code `0x06` et
 La démonstration tient en deux lignes de code. En émission,
 `ProtocolHandler.send_record` sérialise le record complet puis le confie au
 flux courant : `data = record.to_bytes` puis `self.stream.write(data)`
-(`classes/server/protocol.py:185-188`) ; après la phase 3, `self.stream` est
+(`classes/server/protocol.py:206-209`) ; après la phase 3, `self.stream` est
 un `GENSECStream` dont le `write` applique `client_ctx.wrap` sur **tout** ce
 qu'on lui donne (`src/nettcp/stream/gssapi.py:144-152`). En réception,
 `nmf.Record.parse_stream(self.stream)` commence par `stream.read(1)` pour
@@ -2565,7 +2583,7 @@ négocié est bien `KnownEncoding = 8` et non `7`.
 Le cycle complet d'un message est le suivant, ligne à ligne :
 
 ```text
-protocol.py:114   parse_stream  -> SizedEnvelopedMessageRecord (déscellé)
+protocol.py:131   parse_stream  -> SizedEnvelopedMessageRecord (déscellé)
 dispatcher.py:24  payload_to_xml -> XML texte (records WCF décodés)
 dispatcher.py:25  RequestContext.from_xml -> action, message_id, DN, is_imda
 dispatcher.py:38  registry.resolve(action) -> handler
@@ -2573,8 +2591,8 @@ handler.handle()  -> chaîne XML SOAP complète
 dispatcher.py:47  XMLParser.parse -> records WCF
 dispatcher.py:48  dump_records   -> octets binaires
 dispatcher.py:49  b"\x00" + ...  -> charge utile
-protocol.py:153   SizedEnvelopedMessageRecord(Payload=..., Size=len(...))
-protocol.py:157   send_record -> wrap GSSAPI -> trame NNS -> socket
+protocol.py:172   SizedEnvelopedMessageRecord(Payload=..., Size=len(...))
+protocol.py:176   send_record -> wrap GSSAPI -> trame NNS -> socket
 ```
 
 Toute exception est convertie en **SOAP fault** par le dispatcher
@@ -2589,7 +2607,7 @@ sollicitée, la jette, et la cmdlet bloque jusqu'au *timeout*
 action par défaut `http://www.w3.org/2005/08/addressing/soap/fault`
 (`classes/soap/soap_envelope.py:18`).
 
-Le compteur `self.request_index` (`classes/server/protocol.py:168`) numérote
+Le compteur `self.request_index` (`classes/server/protocol.py:187`) numérote
 les messages **par connexion** ; on le retrouve tel quel dans les journaux
 (`[MESSAGES]... MESSAGE #0`, `#1`, …), ce qui permet de reconstituer une
 session depuis `journalctl` sans capture réseau.
@@ -2601,8 +2619,8 @@ Deux terminaisons propres existent.
 **Fermeture initiée par le client.** Le client envoie `EndRecord` (`0x07`,
 un octet nu). Le serveur journalise, sort de la boucle et laisse le bloc
 `finally` de `ConnectionHandler.handle` fermer la connexion
-(`classes/server/protocol.py:170-173`,
-`classes/server/connection.py:66-70`). C'est le cas observé dans tous les
+(`classes/server/protocol.py:189-192`,
+`classes/server/connection.py:41-42`). C'est le cas observé dans tous les
 journaux réels du dépôt. Le client de référence procède de même : `close`
 écrit `EndRecord` puis ferme (`src/nettcp/stream/nmf.py:58-60`).
 
@@ -2610,32 +2628,37 @@ journaux réels du dépôt. Le client de référence procède de même : `close`
 > **chaque extrémité** signale la fin de son flux par un `EndRecord`
 > (demi-fermeture indépendante). Ce serveur n'émet un `EndRecord` que dans
 > la branche `socket.timeout / ConnectionReset / BrokenPipe`
-> (`classes/server/protocol.py:115-125`) ; à la réception d'un `EndRecord`
+> (`classes/server/protocol.py:132-142`) ; à la réception d'un `EndRecord`
 > client, il **ne renvoie pas** le sien. En pratique le client ferme
 > immédiatement la socket derrière son `EndRecord`, ce qui rend l'écart
 > inoffensif, mais il existe.
 
 **Fermeture initiée par le serveur.** Elle n'intervient que sur erreur ou
-inactivité. Le code prévoit d'abaisser le délai à 2 secondes après chaque
-réponse, `self.stream._socket.settimeout(2)`
-(`classes/server/protocol.py:164`), mais `self.stream` a été remplacé par un
-`GENSECStream` en phase 3 (`classes/server/protocol.py:96`), et
-`GENSECStream` **ne possède pas d'attribut `_socket`** : son constructeur ne
-pose que `_inner`, `client_ctx`, `_readcache`, `settings` et `lp_ctx`
-(`src/nettcp/stream/gssapi.py:84-102`). L'`AttributeError` est avalée par le
-`except Exception: pass` des lignes 165-166. **Cette réduction de délai est
-donc sans effet.** Le `_socket` réel est deux niveaux plus bas :
-`GENSECStream._inner` est un `NegotiateStream`, dont `_inner` est le
-`SocketStream` qui, lui, porte `_socket`
-(`src/nettcp/stream/socket.py:20-21`).
+inactivité. Une session authentifiée dont le client reste muet plus de
+`ServerConfig.timeout` secondes (300 par défaut, posé par
+`classes/server/connection.py:69`) voit sa lecture expirer : le serveur émet
+alors un `EndRecord` et ferme (`classes/server/protocol.py:132-142`). Le
+code prévoit en outre d'abaisser le délai à 2 secondes après chaque réponse,
+`self.stream._socket.settimeout(2)` (`classes/server/protocol.py:183`), mais
+`self.stream` a été remplacé par un `GENSECStream` en phase 3
+(`classes/server/protocol.py:111`), et `GENSECStream` **ne possède pas
+d'attribut `_socket`** : son constructeur ne pose que `_inner`,
+`client_ctx`, `_readcache`, `settings` et `lp_ctx`
+(`src/nettcp/stream/gssapi.py:97-116`). L'`AttributeError` est avalée par le
+`except Exception: pass` des lignes 184-185. **Cette réduction de délai est
+donc sans effet** : le délai en vigueur reste `ServerConfig.timeout`. Le
+`_socket` réel est trois niveaux plus bas : `GENSECStream._inner` est un
+`NegotiateStream`, dont `_inner` est le `LimitedStream` posé par `_serve`,
+dont `_inner` est enfin le `SocketStream` qui, lui, porte `_socket`
+(`src/nettcp/stream/socket.py:19-20`).
 
 **Fermeture non propre.** Si le client coupe la socket sans `EndRecord`,
 `SocketStream.read(1)` retourne `b''` et l'assertion `assert len(data) == s`
 de `src/nettcp/nmf.py:259` lève une `AssertionError`. Celle-ci n'est ni un
 `socket.timeout` ni un `EOFError` : elle tombe dans le `except Exception`
-global de `classes/server/protocol.py:179-181`, journalisée en
+global de `classes/server/protocol.py:200-202`, journalisée en
 `[MESSAGES]... Error:` avec la trace, puis `handle_messages` retourne
-`False` et `connection.py:59-60` journalise `[MESSAGES] Message exchange
+`False` et `connection.py:71-72` journalise `[MESSAGES] Message exchange
 failed`. Une déconnexion brutale apparaît donc dans les journaux **comme une
 erreur**, ce qu'il faut savoir pour ne pas partir en chasse d'un bug
 inexistant.
@@ -2651,31 +2674,33 @@ inexistant.
        ├───────────────────────────────────────────────────►│ accept()
        │                                                    │ fork()
        │                                                    │ settimeout(10)
-       │                                                    │   (annulé au 1er
-       │                                                    │    setblocking(1))
+       │                                                    │   (jusqu'à
+       │                                                    │    l'authentification)
        │  ── PHASE 2 : PREAMBULE NMF (aucune réponse) ───── │
        │  00 01 00        VersionRecord     1.0             │
        │  01 02           ModeRecord        DUPLEX          │
        │  02 <len> <url>  ViaRecord         .../Resource    │ lu, journalisé,
        │  03 08           KnownEncoding     binaire+dict    │ jamais validé
        │  09 15 "application/negotiate"     UpgradeRequest  │
-       ├───────────────────────────────────────────────────►│ protocol.py:31-67
+       ├───────────────────────────────────────────────────►│ protocol.py:35-73
        │                                                    │
        │  ── PHASE 3 : UPGRADE SECURITE ────────────────── │
        │◄───────────────────────────────────────────────────┤ 0A UpgradeResponse
-       │                                                    │ protocol.py:92
+       │                                                    │ protocol.py:107
        │  [NNS 0x16] SPNEGO NegTokenInit (AP-REQ Kerberos)  │
        ├───────────────────────────────────────────────────►│ gensec.update()
        │◄───────────────────────────────────────────────────┤ [NNS 0x14]
        │           SPNEGO NegTokenResp (AP-REP) + done      │ write_handshake_done
+       │                                                    │ settimeout(300)
+       │                                                    │   (inactivité)
        │                                                    │
        │  === à partir d'ici : cadrage uint32 LE, ==========│
        │  === charge scellée wrap/unwrap AES     ==========│
        │                                                    │
        │  0C PreambleEndRecord              (scellé)        │
-       ├───────────────────────────────────────────────────►│ protocol.py:133
+       ├───────────────────────────────────────────────────►│ protocol.py:152
        │◄───────────────────────────────────────────────────┤ 0B PreambleAck
-       │                                    (scellé aussi)  │ protocol.py:137
+       │                                    (scellé aussi)  │ protocol.py:156
        │                                                    │
        │  ── PHASE 4 : MESSAGES APPLICATIFS ─────────────── │
        │  <uint32 LE> wrap( 06 <varint size> 00 + WCF )     │
@@ -2689,13 +2714,13 @@ inexistant.
        │                                                    │  paresseuse ici)
        │                                                    │  ldb search
        │◄───────────────────────────────────────────────────┤ wrap(06 <size> ..)
-       │       a:RelatesTo = MessageID de la requête        │ protocol.py:153
+       │       a:RelatesTo = MessageID de la requête        │ protocol.py:172
        │                                                    │
        │  [ 0..N messages supplémentaires sur la même TCP ] │
        │                                                    │
        │  ── PHASE 5 : FERMETURE ────────────────────────── │
        │  07 EndRecord                                      │
-       ├───────────────────────────────────────────────────►│ protocol.py:170
+       ├───────────────────────────────────────────────────►│ protocol.py:189
        │  FIN                                               │ (pas d'EndRecord
        ├───────────────────────────────────────────────────►│  en retour)
        │                                                    │ exit du fork
@@ -2795,7 +2820,7 @@ Soit **29 handlers de premier niveau + 9 imbriqués = 38 instances de
 
 Le moment de cette construction est lui aussi précis : `ADWSDispatcher`, et
 donc `HandlerRegistry`, n'est instancié qu'**après** la phase de sécurité,
-juste avant `handle_messages` (`classes/server/connection.py:56-58`). Les 38
+juste avant `handle_messages` (`classes/server/connection.py:70-71`). Les 38
 objets sont donc créés une fois par connexion, dans le processus enfant,
 entre la fin du handshake Kerberos et le premier message applicatif.
 
@@ -2859,7 +2884,11 @@ journaux du dépôt le montrent : `MESSAGE #0` = `Enumerate`, `MESSAGE #1` =
 > émettre son `Pull`, ce que rien n'interdit dans `[MS-WSDS]`, le second
 > fork ne connaîtrait pas l'UUID et `PullHandler` lèverait `Invalid or
 > expired enumeration context` (`classes/handlers/pull.py:29-31`). Aucun
-> stockage partagé (fichier, tmpfs, socket unix) n'est implémenté.
+> stockage partagé (fichier, tmpfs, socket unix) n'est implémenté. Pour la
+> même raison, un contexte ne survit pas à sa connexion : un client muet
+> plus de `ServerConfig.timeout` secondes (300 par défaut) voit la session
+> fermée et le processus enfant sortir, contexte compris, avant l'expiration
+> annoncée d'une heure.
 
 Notons aussi que l'`Enumerate` de ce projet **matérialise l'intégralité du
 résultat** en mémoire dès la première requête
@@ -2916,7 +2945,7 @@ Quelques OID notables de cette table, tous vérifiés dans le fichier :
 La ligne « `0x0c` en PREAMBULE » est celle qu'on lit de travers le plus
 souvent. Elle ne mène **pas** à l'état MESSAGES : `handle_preamble` renvoie
 `True`, et `ConnectionHandler.handle` enchaîne inconditionnellement sur
-`handle_security` (`classes/server/connection.py:50`). Il n'y a donc qu'une
+`handle_security` (`classes/server/connection.py:63`). Il n'y a donc qu'une
 seule porte vers l'état MESSAGES, et elle passe par la négociation GSSAPI.
 
 Le tableau ci-dessous récapitule les treize codes de `[MS-NMF]` et leur sort
@@ -2962,9 +2991,10 @@ transport » (`documentation/06-depannage.md` §2).
 | `MaxStringContentLength` | 32 768 | Non implémenté |
 | `MaxArrayLength` | 16 384 | Non implémenté |
 | `MaxDepth` (lecteur XML) | 10 | Non implémenté |
-| `receiveTimeout` | 00:10:00 | Non appliqué |
+| `receiveTimeout` | 00:10:00 | 300 s après authentification (`ServerConfig.timeout`) |
+| `channelInitializationTimeout` | 00:00:30 (défaut WCF) | 10 s par lecture (`HANDSHAKE_TIMEOUT`), sans borne totale |
 | `MaxConcurrentCalls` | 32 | Aucune limite |
-| `MaxConcurrentSessions` | 500 | Aucune limite |
+| `MaxConcurrentSessions` | 500 | 40 (`max_children` par défaut) |
 | `MaxEnumCtxsPerSession` | 5 | Aucune limite |
 | `MaxEnumCtxsTotal` | 100 | 256 par processus |
 | `MaxEnumContextExpiration` | 00:30:00 | 3600 s |
@@ -2977,12 +3007,16 @@ transport » (`documentation/06-depannage.md` §2).
 Les valeurs de la colonne Microsoft sont les réglages par défaut du service
 Windows.
 
-Côté projet, deux champs de configuration sont **déclarés mais jamais lus**
-: `ServerConfig.max_connections = 128` et `ServerConfig.timeout = 300`
-(`classes/server/config.py:17-18`), aucune autre occurrence dans le dépôt.
-C'est un des chantiers de la phase 5 « performance + durcissement ». Le seul
-plafond réellement actif est `MAX_CONTEXTS = 256` du cache d'énumération, et
-il est **par processus**, donc sans effet global.
+Côté projet, un champ de configuration reste **déclaré mais jamais lu** :
+`ServerConfig.max_connections = 128` (`classes/server/config.py:19`), aucune
+autre occurrence dans le dépôt. C'est un des chantiers de la phase 5 «
+performance + durcissement ». `ServerConfig.timeout = 300`
+(`classes/server/config.py:20`) est en revanche lu : c'est le délai
+d'inactivité d'une session authentifiée (`classes/server/connection.py:69`).
+Le nombre de connexions servies en même temps n'est borné que par la valeur
+par défaut de `socketserver.ForkingMixIn.max_children` (40), que le projet
+ne règle pas ; le seul autre plafond actif est `MAX_CONTEXTS = 256` du cache
+d'énumération, et il est **par processus**, donc sans effet global.
 
 Enfin, la version annoncée diverge :
 
@@ -3127,7 +3161,7 @@ voir le XML applicatif est de passer par l'outil de capture
 
 ### Récapitulatif des écarts vérifiés dans le code
 
-Ce chapitre a mis au jour, pièce en main, sept écarts entre ce qui est
+Ce chapitre a mis au jour, pièce en main, six écarts entre ce qui est
 annoncé (spécification, `CLAUDE.md`, `documentation/`) et ce que le code
 fait réellement. Ils sont rassemblés ici pour servir de liste de travail ;
 chacun est démontré dans la section correspondante.
@@ -3135,10 +3169,9 @@ chacun est démontré dans la section correspondante.
 | Écart | Ancrage | Effet observable |
 |---|---|---|
 | Identité Kerberos non propagée au `SamDB` | `connection.py:56` | ACL AD non appliquées |
-| `settimeout(2)` sur un objet sans `_socket` | `protocol.py:164` | Réduction sans effet |
-| `settimeout(10)` écrasé par `setblocking(1)` | `socket.py:32` | Attente indéfinie |
-| Aucun `EndRecord` en retour du client | `protocol.py:170-173` | DUPLEX incomplet |
-| `max_connections` / `timeout` jamais lus | `config.py:17-18` | Aucun plafond global |
+| `settimeout(2)` sur un objet sans `_socket` | `protocol.py:183` | Réduction sans effet |
+| Aucun `EndRecord` en retour du client | `protocol.py:189-192` | DUPLEX incomplet |
+| `max_connections` jamais lu | `config.py:19` | Plafond figé à 40 (`max_children`) |
 | `GroupHandler` inatteignable (clé `Groups`) | `handler_routing.py:57` | Code mort |
 | `Server = 1.0.0` vs `v1.1` Microsoft | `get_version.py:9` | Version incohérente |
 
@@ -3204,7 +3237,7 @@ Windows est toujours l'initiateur ; le serveur souverain n'émet jamais de
 `KnownEncodingRecord`.
 
 Dans ce projet, le vocabulaire du code reflète cette asymétrie : la classe
-serveur `ProtocolHandler` (`classes/server/protocol.py:21`) ne sait que
+serveur `ProtocolHandler` (`classes/server/protocol.py:23`) ne sait que
 *lire* les records de propriété, tandis que la classe cliente `NMFStream`
 (`src/nettcp/stream/nmf.py:11`), utilisée uniquement par l'outillage de
 debug, sait les *produire*.
@@ -3244,7 +3277,7 @@ Dans l'implémentation, l'énumération `Mode` est déclarée en
 `src/nettcp/nmf.py:187-191` avec les quatre valeurs. Le client de debug fixe
 `ModeRecord(Mode=2)` en dur (`src/nettcp/stream/nmf.py:22`). Côté serveur,
 `ProtocolHandler.handle_preamble` journalise la réception du `ModeRecord`
-(`classes/server/protocol.py:43-44`) mais **ne vérifie pas** la valeur : une
+(`classes/server/protocol.py:47-48`) mais **ne vérifie pas** la valeur : une
 session annoncée Simplex ou Singleton-Sized serait traitée comme du Duplex.
 
 ### Position dans l'empilement, avant et après l'*upgrade*
@@ -3274,9 +3307,9 @@ AVANT l'upgrade                      APRÈS l'upgrade
 
 Cette lecture est directement vérifiable dans le code : après
 `handle_security`, `self.stream` est remplacé par un `GENSECStream`
-(`classes/server/protocol.py:96`), et c'est ce flux déchiffrant qui est
+(`classes/server/protocol.py:111`), et c'est ce flux déchiffrant qui est
 passé à `nmf.Record.parse_stream` dans la boucle de messages
-(`classes/server/protocol.py:114`). L'octet de type de record lui-même est
+(`classes/server/protocol.py:131`). L'octet de type de record lui-même est
 donc lu à travers `GENSECStream.read(1)`, c'est-à-dire après
 désencapsulation.
 
@@ -3518,7 +3551,7 @@ L'effet de cet écart sur le module PowerShell n'a pas été observé dans ce
 dépôt.
 
 Le serveur souverain n'inspecte ni `MajorVersion` ni `MinorVersion`
-(`classes/server/protocol.py:41-42` se contente d'un message de journal) et
+(`classes/server/protocol.py:45-46` se contente d'un message de journal) et
 n'émet donc jamais le fault `UnsupportedVersion`.
 
 ### KnownEncodingRecord : la table complète
@@ -3544,7 +3577,7 @@ absents. Comme le champ est décodé par `as_enum('B', KnownEncoding)`
 (`src/nettcp/nmf.py:153-170`), une valeur hors énumération lève un
 `ValueError` lors de la construction du membre, exception qui remonte
 jusqu'au `except Exception` de `handle_preamble`
-(`classes/server/protocol.py:65`) et provoque la fermeture de la connexion
+(`classes/server/protocol.py:71`) et provoque la fermeture de la connexion
 sans réponse. Dit autrement, **ce serveur rejette de fait tout encodage SOAP
 1.1**, ce qui est cohérent avec ADWS mais n'est pas une validation explicite
 : c'est un effet de bord du typage.
@@ -3559,7 +3592,7 @@ correspondant à une table vide (`classes/handlers/dispatcher.py:49`). Ce
 préfixe n'existerait pas avec l'encodage `0x07`.
 
 > Le serveur **ne vérifie pas** la valeur reçue : `handle_preamble` se
-> contente de journaliser (`classes/server/protocol.py:47-48`). Un client
+> contente de journaliser (`classes/server/protocol.py:51-52`). Un client
 > qui annoncerait `0x03` (SOAP 1.2 texte) serait accepté au préambule, puis
 > échouerait au premier message quand le décodeur binaire tenterait de lire
 > une table de dictionnaire dans du XML textuel. Le fault normatif
@@ -3720,7 +3753,7 @@ comme adresse de gestionnaire d'abonnement
 
 **Ce que le serveur souverain fait du Via : rien.** Le record est lu, son
 champ `Via` est peuplé, et `handle_preamble` se contente de journaliser «
-ViaRecord received from client » (`classes/server/protocol.py:45-46`).
+ViaRecord received from client » (`classes/server/protocol.py:49-50`).
 Aucune comparaison de nom d'hôte, aucune validation de chemin, aucun
 routage. Une recherche sur `ViaRecord` dans les sources ne remonte que la
 déclaration de la classe et le constructeur du client de debug.
@@ -3802,9 +3835,9 @@ Ancrages : côté client de debug, `PreambleEndRecord.to_bytes` est écrit sur
 `self._inner` *après* que celui-ci a été remplacé par un `GSSAPIStream`
 (`src/nettcp/stream/nmf.py:37-42`). Côté serveur, le `0x0C` n'est pas traité
 en phase 1 mais dans la boucle de messages, sur le flux déchiffrant :
-`classes/server/protocol.py:133-138` intercepte le code `0x0c`, répond
+`classes/server/protocol.py:152-157` intercepte le code `0x0c`, répond
 `PreambleAckRecord` puis boucle. La branche `0x0c` de `handle_preamble`
-(`classes/server/protocol.py:55-60`) n'est atteinte que par un client qui
+(`classes/server/protocol.py:59-64`) n'est atteinte que par un client qui
 n'aurait pas demandé d'*upgrade*, cas qui échoue immédiatement après,
 puisque `handle_security` exige un record `0x09`.
 
@@ -3813,24 +3846,24 @@ puisque `handle_security` exige un record `0x09`.
 | Élément | Validé ? | Où |
 |---|---|---|
 | Code de record connu | oui, implicitement | `src/nettcp/nmf.py:262` (KeyError) |
-| Ordre des records | non | `classes/server/protocol.py:37-63` |
+| Ordre des records | non | `classes/server/protocol.py:41-67` |
 | Présence du VersionRecord | non | idem |
-| Valeur de version 1.0 | non | `classes/server/protocol.py:41-42` |
+| Valeur de version 1.0 | non | `classes/server/protocol.py:45-46` |
 | Valeur du mode | partiellement | `ValueError` si hors 1-4 |
-| Longueur / contenu du Via | non | `classes/server/protocol.py:45-46` |
+| Longueur / contenu du Via | non | `classes/server/protocol.py:49-50` |
 | Valeur d'encodage | partiellement | `ValueError` si hors 3-8 |
 | Chaîne d'*upgrade* | non | `classes/server/protocol.py:84` |
-| Présence de l'*upgrade* | **oui** | `classes/server/protocol.py:84-86` |
+| Présence de l'*upgrade* | **oui** | `classes/server/protocol.py:90-92` |
 
 La dernière ligne est la propriété de sécurité essentielle : **il n'existe
 pas de chemin non authentifié**. Une connexion qui enverrait un préambule
 complet suivi de `PreambleEndRecord` sans `UpgradeRequestRecord` verrait
 `handle_preamble` émettre un `PreambleAckRecord`
-(`classes/server/protocol.py:57-58`) puis renvoyer `True` ;
+(`classes/server/protocol.py:61-62`) puis renvoyer `True` ;
 `handle_security` lirait alors le record suivant, constaterait qu'il ne vaut
-pas `0x09` et renverrait `False` (`classes/server/protocol.py:84-86`).
+pas `0x09` et renverrait `False` (`classes/server/protocol.py:90-92`).
 `ConnectionHandler.handle` interrompt le traitement
-(`classes/server/connection.py:50-52`) et la connexion est fermée.
+(`classes/server/connection.py:63-65`) et la connexion est fermée.
 L'acquittement de préambule est donc bien émis en clair dans ce cas
 dégénéré, mais **aucun message applicatif ne peut suivre** : la phase 3
 n'est jamais atteinte.
@@ -3860,9 +3893,9 @@ pont vers la couche WCF : elle construit le dictionnaire in-band, parse les
 records NBFX et rend du XML texte.
 
 Côté émission, le serveur construit le record dans la boucle de messages
-(`classes/server/protocol.py:153-157`) à partir des octets rendus par le
+(`classes/server/protocol.py:172-176`) à partir des octets rendus par le
 dispatcher, puis l'écrit via `send_record`
-(`classes/server/protocol.py:183-188`).
+(`classes/server/protocol.py:204-209`).
 
 ### Hexdump annoté d'un SizedEnvelopeRecord
 
@@ -3982,7 +4015,8 @@ Les réglages par défaut du service Windows sont les suivants :
 | Paramètre | Valeur Microsoft | Équivalent ici |
 |---|---|---|
 | `maxReceivedMessageSize` | 1 048 576 (1 Mio) | aucun |
-| `receiveTimeout` | `00:10:00` | 10 s puis neutralisé |
+| `receiveTimeout` | `00:10:00` | 300 s d'inactivité une fois authentifié (`ServerConfig.timeout`) |
+| `channelInitializationTimeout` | `00:00:30` (défaut WCF) | 10 s par lecture avant authentification (`HANDSHAKE_TIMEOUT`) |
 | `maxArrayLength` | 16 384 | aucun |
 | `maxStringContentLength` | 32 768 | aucun |
 | `maxDepth` | 10 | aucun |
@@ -4003,14 +4037,18 @@ Le serveur souverain **n'applique aucun quota de taille de message**. Un
 deuxième point de durcissement identifié pour la phase 5.
 
 Le parallélisme mérite la même prudence. La valeur `max_connections = 128`
-de `classes/server/config.py:17` est déclarée mais **jamais lue** : le
+de `classes/server/config.py:19` est déclarée mais **jamais lue** : le
 constructeur de `socketserver.ForkingTCPServer`
 (`classes/server/server.py:25-29`) ne reçoit que l'adresse, la classe de
 handler et `bind_and_activate=False`. Le seul plafond effectif est donc
 `ForkingMixIn.max_children`, dont la valeur par défaut dans la bibliothèque
-standard Python est 40 et que ce projet ne surcharge pas. Il n'existe pas
-non plus d'équivalent au `MaxConcurrentCalls` de Microsoft, puisqu'un
-processus fils ne traite jamais qu'un message à la fois.
+standard Python est 40 et que ce projet ne surcharge pas. Une session
+authentifiée restée silencieuse conserve son processus fils (environ 35 Mo
+mesurés sur le contrôleur de laboratoire) et l'une de ces 40 places jusqu'à
+l'expiration de son délai d'inactivité de 300 secondes (voir « Le timeout,
+en théorie et dans le code »). Il n'existe pas non plus d'équivalent au
+`MaxConcurrentCalls` de Microsoft, puisqu'un processus fils ne traite jamais
+qu'un message à la fois.
 
 ### Le cas UnsizedEnvelopeRecord
 
@@ -4049,18 +4087,18 @@ Comportement du serveur souverain :
 
 | Événement | Réaction | Ancrage |
 |---|---|---|
-| `EndRecord` reçu | journalise, sort de la boucle, ferme | `classes/server/protocol.py:170-173` |
-| `socket.timeout` en lecture | émet un `EndRecord`, puis ferme | `classes/server/protocol.py:115-125` |
-| `ConnectionResetError` | émet un `EndRecord`, puis ferme | même bloc `except`, ligne 115 |
-| `BrokenPipeError` | émet un `EndRecord` (échec avalé) | même bloc `except`, ligne 115 |
-| `EOFError` / `OSError` | ferme sans rien émettre | `classes/server/protocol.py:126-129` |
-| Code de record inattendu | journalise un avertissement, ferme | `classes/server/protocol.py:175-177` |
-| Exception quelconque | journalise la trace, ferme | `classes/server/protocol.py:179-181` |
+| `EndRecord` reçu | journalise, sort de la boucle, ferme | `classes/server/protocol.py:189-192` |
+| `socket.timeout` en lecture (300 s sans record) | émet un `EndRecord`, puis ferme | `classes/server/protocol.py:132-142` |
+| `ConnectionResetError` | émet un `EndRecord`, puis ferme | même bloc `except`, ligne 132 |
+| `BrokenPipeError` | émet un `EndRecord` (échec avalé) | même bloc `except`, ligne 132 |
+| `EOFError` / `OSError` | ferme sans rien émettre | `classes/server/protocol.py:145-148` |
+| Code de record inattendu | journalise un avertissement, ferme | `classes/server/protocol.py:194-196` |
+| Exception quelconque | journalise la trace, ferme | `classes/server/protocol.py:200-202` |
 
 Le cas `BrokenPipeError` mérite d'être lu littéralement : le code tente
 d'écrire un `EndRecord` sur un tube déjà rompu, et l'échec de cette écriture
 est absorbé par un `except Exception: pass`
-(`classes/server/protocol.py:123-124`). La tentative est donc
+(`classes/server/protocol.py:140-141`). La tentative est donc
 systématiquement vaine, mais sans conséquence.
 
 Le serveur **n'accuse pas réception** d'un `EndRecord` client : il ne
@@ -4068,40 +4106,73 @@ renvoie pas de `EndRecord` en écho, il se contente de sortir.
 
 ### Le timeout, en théorie et dans le code
 
-`ConnectionHandler.handle` pose `self.request.settimeout(10)`
-(`classes/server/connection.py:39`), et la boucle de messages tente de
-réduire ce délai à deux secondes après la première réponse
-(`classes/server/protocol.py:163-166`). La lecture attentive du code montre
-que ni l'un ni l'autre ne prend effet durablement :
+Deux délais se succèdent sur la socket de la connexion :
 
-- `SocketStream.read(count)` appelle `self._socket.setblocking(1)`
-  (`src/nettcp/stream/socket.py:32`) et `SocketStream.write` fait de même
-  (`src/nettcp/stream/socket.py:51`). Or, en Python, `setblocking(True)` est
-  strictement équivalent à `settimeout(None)` : **le délai de 10 secondes
-  est effacé dès la première lecture ou écriture**.
-- La réduction à 2 secondes cible `self.stream._socket`, mais `self.stream`
-  est à ce stade un `GENSECStream`, qui n'expose pas d'attribut `_socket`,
-  l'`AttributeError` est avalée par le `except Exception: pass` de
-  `classes/server/protocol.py:165-166`.
+- **Avant l'authentification**, `ConnectionHandler.handle` pose
+  `self.request.settimeout(HANDSHAKE_TIMEOUT)`
+  (`classes/server/connection.py:33`), constante valant 10 secondes
+  (`classes/server/connection.py:19`). Ce délai borne chaque lecture du
+  préambule et de la négociation GSSAPI, pour qu'un pair qui se connecte
+  puis se tait libère vite son processus fils. C'est une borne par lecture
+  et non sur l'ensemble du handshake : un pair qui envoie des records de
+  préambule à moins de 10 secondes d'intervalle garde son processus sans
+  limite de durée, défaut antérieur à la version 1.0.4. Une expiration à ce
+  stade tombe dans le `except Exception` de `handle_preamble` ou de
+  `handle_security` (`classes/server/protocol.py:71-73`, `:120-122`) : la
+  connexion est fermée sans `EndRecord`.
+- **Une fois la session établie** par `identity.required(...)`
+  (`classes/server/connection.py:66`), `_serve` remplace ce délai par
+  `self.config.server.timeout` (`classes/server/connection.py:69`), soit les
+  300 secondes de `ServerConfig.timeout` (`classes/server/config.py:20`) :
+  c'est le délai d'inactivité d'une session authentifiée.
 
-Conséquence : la branche `except socket_timeout` de
-`classes/server/protocol.py:115` n'est, en lecture du code, jamais
-empruntée, et le processus fils reste bloqué en `recv` jusqu'à ce que le
-client ferme. Si le client émet un RST, `ConnectionResetError` est levée et
-le serveur émet un `EndRecord` de courtoisie ; si le client ferme
-proprement, la chaîne d'appels est la suivante :
+Ces délais sont effectivement appliqués : `SocketStream.read` appelle
+directement `self._socket.recv` (`src/nettcp/stream/socket.py:25` et `:28`)
+et ne repasse plus la socket en mode bloquant. Quand la lecture d'un record
+expire en phase 3, la branche `except socket_timeout` de
+`classes/server/protocol.py:132` émet un `EndRecord`
+(`classes/server/protocol.py:138`) et `handle_messages` rend la main ; la
+connexion se ferme et le processus fils se termine. Les contextes
+d'énumération, conservés dans une variable globale de ce processus
+(`src/enumeration/enumeration.py`), disparaissent avec lui.
+
+Côté Microsoft, le `receiveTimeout` de la liaison (`00:10:00` par défaut)
+est le délai au-delà duquel un service WCF ferme une session qui n'a reçu
+aucun message applicatif, et `channelInitializationTimeout` (30 s par
+défaut) borne l'authentification d'une connexion TCP entrante. Ce projet
+retient 300 secondes après l'authentification et 10 secondes par lecture
+avant, sans borne sur la durée totale du handshake.
+
+> **Historique.** Jusqu'à samba-adws 1.0.3, les 10 secondes valaient pour
+> toute la connexion. Un client PowerShell resté silencieux plus de 10
+> secondes entre deux cmdlets voyait sa requête suivante refusée (« Broken
+> pipe » côté client, ou session terminée), et une recherche lue lentement
+> perdait son contexte d'énumération. Constat fait sur le contrôleur de
+> laboratoire avec samba-adws 1.0.3 et le module PowerShell SambaAD.
+
+La boucle de messages tente en outre de réduire le délai à deux secondes
+après chaque réponse (`classes/server/protocol.py:181-185`), sans effet :
+elle cible `self.stream._socket`, mais `self.stream` est à ce stade un
+`GENSECStream`, qui n'expose pas d'attribut `_socket`, l'`AttributeError`
+est avalée par le `except Exception: pass` de
+`classes/server/protocol.py:184-185`.
+
+Les autres fins de session ne dépendent pas du délai. Si le client émet un
+RST, `ConnectionResetError` est levée et le serveur émet un `EndRecord` de
+courtoisie ; si le client ferme proprement, la chaîne d'appels est la
+suivante :
 
 - `GENSECStream.read(1)` a son `_readcache` vide et appelle
   `NegotiateStream.read` (`src/nettcp/stream/gssapi.py:162-166`) ;
 - le handshake étant terminé, celui-ci lit quatre octets d'en-tête
   (`src/nettcp/stream/negotiate.py:79`) ;
 - `SocketStream.read(4)` sort de sa boucle sur `if not d: break`
-  (`src/nettcp/stream/socket.py:36-37`) et rend `b''` ;
+  (`src/nettcp/stream/socket.py:29-30`) et rend `b''` ;
 - `struct.unpack('<I', b'')` lève une `struct.error`.
 
 `struct.error` n'est ni `OSError` ni `EOFError` : elle échappe donc au
-`except (EOFError, OSError)` de `classes/server/protocol.py:126` et tombe
-dans le `except Exception` général de la ligne 179, produisant une trace
+`except (EOFError, OSError)` de `classes/server/protocol.py:145` et tombe
+dans le `except Exception` général de la ligne 200, produisant une trace
 d'erreur complète pour ce qui est une déconnexion normale. Le garde-fou
 prévu pour ce cas (`raise IOError('connection closed mid-message')`,
 `src/nettcp/stream/gssapi.py:164-165`) n'est jamais atteint, puisque
@@ -4122,14 +4193,14 @@ actuelle :
 
 Le mécanisme est uniforme. Chacune des trois phases de `ProtocolHandler` est
 enveloppée dans un `try` / `except Exception` qui journalise et renvoie
-`False` (`classes/server/protocol.py:65-67`, `:103-105`, `:179-181`).
+`False` (`classes/server/protocol.py:71-73`, `:120-122`, `:200-202`).
 `ConnectionHandler.handle` teste ces retours et sort du bloc `try` sans
-écrire sur le socket (`classes/server/connection.py:45-60`) ; `socketserver`
+écrire sur le socket (`classes/server/connection.py:60-72`) ; `socketserver`
 ferme alors la socket. Les seules exceptions attrapées nommément au niveau
 connexion sont `BrokenPipeError`, `ConnectionResetError` et `EOFError`
-(`classes/server/connection.py:62-63`), traitées comme une déconnexion
+(`classes/server/connection.py:37-38`), traitées comme une déconnexion
 normale ; tout le reste tombe dans un `except Exception` qui journalise une
-trace (`classes/server/connection.py:64-65`).
+trace (`classes/server/connection.py:39-40`).
 
 Les déclencheurs concrets, par ordre de probabilité :
 
@@ -4208,7 +4279,7 @@ second mécanisme.
 | `src/nettcp/stream/nmf.py` | Émetteur de préambule côté client (debug) |
 | `src/nettcp/protocol2xml.py` | Rejeu de traces, dictionnaire in-band |
 | `classes/server/protocol.py` | Machine d'état des trois phases côté serveur |
-| `classes/server/connection.py` | Cycle de vie d'une connexion, timeout initial |
+| `classes/server/connection.py` | Cycle de vie d'une connexion, délais de handshake (10 s) et d'inactivité (300 s) |
 | `tools/work/proxy.py` | Proxy de capture/rejeu, hors runtime |
 
 ### Le lecteur générique de records
@@ -4222,7 +4293,7 @@ L'architecture de `src/nettcp/nmf.py` repose sur une description déclarative
   par l'outillage de rejeu de traces.
 - `Record.parse_stream(stream)` (`src/nettcp/nmf.py:255-273`) : décodage
   incrémental depuis un flux. **C'est le seul chemin utilisé par le
-  serveur** (`classes/server/protocol.py:38`, `:80`, `:114`).
+  serveur** (`classes/server/protocol.py:42`, `:86`, `:131`).
 - `Record.to_bytes` (`src/nettcp/nmf.py:275-287`) : encodage, avec
   journalisation du champ fautif en cas d'échec.
 
@@ -4390,10 +4461,11 @@ Par ordre décroissant de rapport bénéfice/coût :
   d'erreur côté PowerShell.
 4. Valider explicitement mode, encodage et chaîne d'*upgrade*, plutôt
   que de s'en remettre aux exceptions de l'énumération.
-5. Réparer la gestion des délais : remplacer les `setblocking(1)` de
-  `src/nettcp/stream/socket.py` par un `settimeout` explicite, et cibler la
-  socket réelle plutôt que `self.stream._socket` dans
-  `classes/server/protocol.py:164`.
+5. Supprimer la réduction du délai à 2 secondes de
+  `classes/server/protocol.py:181-185`, sans effet aujourd'hui : appliquée à
+  la socket réelle, elle ramènerait le délai d'inactivité de 300 à 2
+  secondes et couperait la session entre deux cmdlets. Les `setblocking(1)`
+  de `src/nettcp/stream/socket.py` ont déjà été retirés.
 6. Traiter la fermeture propre du client (`recv` rendant `b''`) comme
   un événement normal, pour cesser de journaliser une trace d'erreur à
   chaque fin de session.
@@ -4442,7 +4514,7 @@ l'adresse de gestionnaire d'abonnement rendue par
 
 Nuance sur le mot « endpoint » : le serveur Python **ne lit ni ne valide
 jamais** l'URL cible. Le `ViaRecord` qui la transporte est journalisé
-(`classes/server/protocol.py:45-46`) puis jeté ; aucun routage par chemin
+(`classes/server/protocol.py:49-50`) puis jeté ; aucun routage par chemin
 n'existe. Le choix `Windows/` contre `UserName/` est donc entièrement une
 décision du client.
 
@@ -4472,7 +4544,7 @@ Le canal doit fournir, avant qu'un seul octet de SOAP ne circule :
 | Confidentialité | Si le client la demande | Aucun `want_feature` dans le dépôt |
 | Autorisation par identité | **Non** | `connection.py:56` force `system_session` |
 | Anti-rejeu explicite | Délégué | Aucune vérification de `SND_SEQ` dans le dépôt |
-| Résistance à l'épuisement | **Non** | Timeout annulé par `socket.py:32` |
+| Résistance à l'épuisement | **Partielle** | 10 s avant authentification, 300 s d'inactivité après (`connection.py:33`, `:69`) ; nombre de processus non réglé |
 
 Le dernier point est le plus important et le plus souvent mal compris : le
 serveur **authentifie** le client de façon irréprochable, puis **n'utilise
@@ -4540,19 +4612,19 @@ déclarés dans `fields`.
 particulière : il **termine le préambule**. Le record est mémorisé plutôt
 que consommé.
 
-1. `protocol.py:49-54` : sur `code == 0x09`, l'objet est stocké dans
+1. `protocol.py:53-58` : sur `code == 0x09`, l'objet est stocké dans
   `self.pending_upgrade` et `handle_preamble` retourne `True`. Aucune
   réponse n'est émise à cet instant.
-2. `protocol.py:75-77` : `handle_security` récupère `pending_upgrade`
+2. `protocol.py:81-83` : `handle_security` récupère `pending_upgrade`
   au lieu de relire le socket.
-3. `protocol.py:84-86` : si le code n'est pas `0x09`, la connexion est
+3. `protocol.py:90-92` : si le code n'est pas `0x09`, la connexion est
   abandonnée.
-4. `protocol.py:92` : `send_record(nmf.UpgradeResponseRecord)` écrit
+4. `protocol.py:107` : `send_record(nmf.UpgradeResponseRecord)` écrit
   **un seul octet**, `0x0A` (`nmf.py:337`), directement sur le socket brut.
-5. `protocol.py:96` : `self.stream = GENSECStream(self.stream)` : le
+5. `protocol.py:111` : `self.stream = GENSECStream(self.stream)` : le
   `SocketStream` est enveloppé. À partir de cette affectation, tout `read` /
   `write` du reste du serveur passe par la pile de sécurité.
-6. `protocol.py:97` : `self.stream.negotiate_server` exécute le
+6. `protocol.py:112` : `self.stream.negotiate_server` exécute le
   handshake complet, de façon synchrone et bloquante.
 
 > **Faille de durcissement.** Le contenu du champ `UpgradeProtocol` n'est
@@ -4684,9 +4756,9 @@ lieu de l'`IOError` attendu.
 
 La différence réelle n'est donc **pas** le cadrage : c'est le *moteur* de
 sécurité et la *gestion d'erreur*. Le serveur ne construit jamais de
-`HandshakeError` ; `protocol.py:103-105` intercepte l'exception, journalise,
+`HandshakeError` ; `protocol.py:120-122` intercepte l'exception, journalise,
 et `handle_security` retourne `False`, ce qui fait retourner
-`ConnectionHandler.handle` (`connection.py:50-52`) et ferme le socket. C'est
+`ConnectionHandler.handle` (`connection.py:63-65`) et ferme le socket. C'est
 la cause directe du message Windows documenté en
 `documentation/06-depannage.md:41` : « The remote endpoint has terminated
 the transport stream ». Windows ne reçoit pas de code d'erreur, il constate
@@ -4891,37 +4963,41 @@ ports requis du client vers le DC en `documentation/02-installation.md:39`
 (table des ports, lignes 37 à 42). Le serveur ADWS ne voit que l'étape 4 et
 produit l'étape 5 : il n'est ni KDC ni relais vers le KDC.
 
-### Les flags demandés
+### Requested flags
 
-Le code client vendoré `GSSAPIStream.__init__` (`gssapi.py:21-24`) montre
-explicitement les flags qu'un initiateur GSS-API doit poser pour ADWS :
+The vendored `GSSAPIStream` client explicitly requests the five services
+used by the protected ADWS stream:
 
 ```python
 flags=(gssapi.RequirementFlag.mutual_authentication |
        gssapi.RequirementFlag.confidentiality |
-       gssapi.RequirementFlag.integrity)
+       gssapi.RequirementFlag.integrity |
+       gssapi.RequirementFlag.replay_detection |
+       gssapi.RequirementFlag.out_of_sequence_detection)
 ```
 
-Ces trois flags correspondent point pour point au contrat
-`ProtectionLevel.EncryptAndSign` + `ClientCredentialType.Windows` de la
-configuration d’hôte du service ADWS Microsoft. Leur encodage numérique, tel
-qu'il apparaît dans le checksum GSS-API de l'authenticator (RFC 4121
-§4.1.1.1) :
+Mutual authentication, confidentiality, and integrity implement the
+service's `ProtectionLevel.EncryptAndSign` and
+`ClientCredentialType.Windows` contract. Replay and sequence detection
+prevent a caller from silently losing the ordering guarantees described by
+this protocol. After SPNEGO completes, the client verifies that all five
+flags were negotiated before it sends WCF data. Their numeric GSS-API
+encoding is:
 
-| Bit | Flag GSS-API | Demandé par ADWS |
+| Bit | GSS-API flag | Linux client request |
 |---|---|---|
-| `0x01` | `GSS_C_DELEG_FLAG` | Non |
-| `0x02` | `GSS_C_MUTUAL_FLAG` | Oui |
-| `0x04` | `GSS_C_REPLAY_FLAG` | Implicite (impliqué par SEQUENCE) |
-| `0x08` | `GSS_C_SEQUENCE_FLAG` | Oui côté WCF |
-| `0x10` | `GSS_C_CONF_FLAG` | Oui (`EncryptAndSign`) |
-| `0x20` | `GSS_C_INTEG_FLAG` | Oui |
+| `0x01` | `GSS_C_DELEG_FLAG` | No |
+| `0x02` | `GSS_C_MUTUAL_FLAG` | Yes |
+| `0x04` | `GSS_C_REPLAY_FLAG` | Yes |
+| `0x08` | `GSS_C_SEQUENCE_FLAG` | Yes |
+| `0x10` | `GSS_C_CONF_FLAG` | Yes (`EncryptAndSign`) |
+| `0x20` | `GSS_C_INTEG_FLAG` | Yes |
 
-> `GSSAPIStream` (`gssapi.py:20-78`) est le chemin **client**, hérité du
-> projet amont de Timo Schmid. Il n'est jamais instancié par le serveur :
-> `protocol.py` n'utilise que `GENSECStream`. Il sert de référence de
-> comportement et est employé par le client de test
-> `src/nettcp/stream/nmf.py:37`.
+> `GSSAPIStream` (`gssapi.py:20-78`) is the **client** path inherited from
+> Timo Schmid's upstream project. The server never instantiates it:
+> `protocol.py` uses only `GENSECStream`. `src/nettcp/stream/nmf.py:37` uses
+> the initiator for the public `samba_adws.client.ADWSClient`; server-side
+> Samba imports remain lazy so this path works on a Linux workstation.
 
 ### Types de chiffrement
 
@@ -5097,18 +5173,32 @@ contre-intuitifs.
   token avant que `start_server` ne soit appelé. Aucun contexte gensec n'est
   alloué tant que le client n'a rien dit, c'est économe, mais cela signifie
   aussi qu'un client muet ne laisse aucune trace exploitable dans les
-  journaux. Et il reste muet aussi longtemps qu'il le souhaite : le timeout
-  de 10 secondes posé en `connection.py:39` **est annulé dès la première
-  lecture**. `SocketStream` appelle `self._socket.setblocking(1)` avant
-  chaque `recv` (`socket.py:32`) et avant chaque `sendall` (`socket.py:51`)
-  ; or `setblocking(True)` équivaut, par définition de l'API socket de
-  Python, à `settimeout(None)`. La conséquence est double : un client qui
-  ouvre la connexion et se tait immobilise un processus fils indéfiniment,
-  et le chemin `except socket_timeout` de `protocol.py:115-125`, celui qui
-  est censé envoyer l'`EndRecord` de clôture, n'est jamais atteint. C'est un
-  point de durcissement de phase 5 aussi important que l'identité : le
+  journaux. Il ne peut pas pour autant se taire indéfiniment : avant le
+  préambule, `ConnectionHandler.handle` pose sur la socket un délai de 10
+  secondes (`HANDSHAKE_TIMEOUT`, `connection.py:19` et `:33`), et
+  `SocketStream.read` lit par `self._socket.recv` (`socket.py:25` et `:28`)
+  sans changer le mode de la socket : ce délai s'applique donc à chaque
+  lecture du préambule et de la négociation GSSAPI. Une lecture qui expire
+  lève `socket.timeout`, que le `except Exception` de `handle_preamble` ou
+  de `handle_security` (`protocol.py:71-73` et `:120-122`) journalise avant
+  de rendre `False` : la connexion se ferme. Dès que `identity.required` a
+  produit une session (`connection.py:66`), `_serve` remplace ce délai par
+  `ServerConfig.timeout`, 300 secondes par défaut (`connection.py:69`,
+  `classes/server/config.py:20`) : c'est le délai d'inactivité d'une session
+  authentifiée, le silence toléré entre deux cmdlets. À son expiration, le
+  chemin `except socket_timeout` de `protocol.py:132-142` envoie
+  l'`EndRecord` de clôture (`protocol.py:138`) et la connexion se termine ;
+  le processus fils sort, et avec lui les contextes d'énumération qu'il
+  détenait. WCF sépare de même les deux délais :
+  `channelInitializationTimeout` (30 secondes) borne le handshake (ici,
+  seules les lectures sont bornées, une à une), et le `receiveTimeout` de
+  `NetTcpBinding` (10 minutes par défaut) l'inactivité d'une session. Le
   serveur étant en `ForkingTCPServer` (`classes/server/server.py:25`),
-  chaque connexion muette coûte un processus.
+  chaque connexion coûte un processus, environ 35 Mo mesurés sur le DC de
+  laboratoire, et une session inactive garde le sien jusqu'à 300 secondes ;
+  leur nombre n'est borné que par `ForkingMixIn.max_children` (40 par
+  défaut), que le projet ne règle pas (`ServerConfig.max_connections`,
+  `config.py:19`, n'est toujours pas lu).
 - **`guess` puis `set_machine_account`.** L'ordre compte :
   `set_machine_account` écrase les identifiants devinés par `guess`.
   Inverser les deux lignes ferait tenter une authentification avec les
@@ -5130,12 +5220,12 @@ NTSTATUS de la couche C :
 |---|---|---|
 | `NT_STATUS_MORE_PROCESSING_REQUIRED` | `(False, token)` | `:131` write + `:132` read |
 | `NT_STATUS_OK` | `(True, token)` | `:129` `write_handshake_done(token)` |
-| tout autre | lève `samba.NTSTATUSError` | remonte à `protocol.py:103` |
+| tout autre | lève `samba.NTSTATUSError` | remonte à `protocol.py:120` |
 
 La troisième ligne est la clé du diagnostic : la trace de
 `documentation/06-depannage.md:33` (`samba.NTSTATUSError: (3221225572, 'The
 specified account does not exist.')`) est exactement une exception échappée
-de `update`, remontée jusqu'au `except Exception` de `protocol.py:103`.
+de `update`, remontée jusqu'au `except Exception` de `protocol.py:120`.
 
 > **Trace obsolète dans la documentation.** La même trace, en
 > `documentation/06-depannage.md:31`, situe l'appel à
@@ -5205,14 +5295,14 @@ effectif est donc **entièrement dicté par les flags du client**.
 C'est la question la plus fréquemment mal tranchée. Voici la démonstration
 par le code, dans le sens émission.
 
-1. `protocol.py:153-156` construit
+1. `protocol.py:172-175` construit
   `nmf.SizedEnvelopedMessageRecord(Payload=payload, Size=len(payload))` où
   `payload` est le XML binaire WCF produit par le dispatcher.
-2. `protocol.py:157` appelle `send_record(response)` qui fait
-  `self.stream.write(record.to_bytes)` (`protocol.py:185-188`). `to_bytes`
+2. `protocol.py:176` appelle `send_record(response)` qui fait
+  `self.stream.write(record.to_bytes)` (`protocol.py:206-209`). `to_bytes`
   (`nmf.py:275-287`) sérialise `0x06` + varint(Size) + Payload.
 3. `self.stream` a été remplacé par `GENSECStream` en
-  `protocol.py:96`. On entre donc dans `GENSECStream.write`
+  `protocol.py:111`. On entre donc dans `GENSECStream.write`
   (`gssapi.py:144-152`), qui découpe en tranches de `_PLAINTEXT_CHUNK` et
   applique `self.client_ctx.wrap(data2)`.
 4. Le token scellé part dans `self._inner.write(e_data)`, c'est-à-dire
@@ -5231,7 +5321,7 @@ XML SOAP
           -> TCP
 ```
 
-Le sens réception le confirme exactement : `protocol.py:114` appelle
+Le sens réception le confirme exactement : `protocol.py:131` appelle
 `nmf.Record.parse_stream(self.stream)`, où `self.stream` est le
 `GENSECStream`. `Record.parse_stream` (`nmf.py:256-273`) lit **1 octet**
 pour le code, puis les champs, chacun de ces `read` traverse
@@ -5320,7 +5410,7 @@ façon transparente pour le parseur NMF.
 | Choix `Sealed` vs signature seule | Samba, d'après les flags client | pas de `want_feature` |
 | Incrément de `SND_SEQ` | Samba | jamais lu par le projet |
 | Vérification du HMAC | Samba, dans `unwrap` | `gssapi.py:160,166` |
-| Détection de rejeu / hors-séquence | Samba, si le flag est négocié | non configuré |
+| Détection de rejeu / hors-séquence | Samba, si le flag est négocié | requested and checked by the Linux client |
 | Découpage en tranches | **Le projet** | `gssapi.py:148-152` |
 | Cadrage `uint32` LE | **Le projet** | `negotiate.py:61` |
 | Réassemblage du clair | **Le projet** | `gssapi.py:162-169` |
@@ -5338,7 +5428,7 @@ Toute la cryptographie est chez Samba.
 - Le **`SND_SEQ`** est géré par Samba. Le projet ne l'inspecte pas et ne
   peut donc pas journaliser un désalignement de séquence : un tel incident
   se manifeste par une exception d'`unwrap` remontée en
-  `protocol.py:179-181`.
+  `protocol.py:200-202`.
 - Le **cache anti-rejeu Kerberos** (`rcache`) dépend de la compilation de
   Samba et de la configuration Kerberos système. Aucune variable
   `KRB5RCACHE*` ni aucun réglage de rcache n'apparaît dans ce dépôt : **non
@@ -5450,18 +5540,18 @@ Trois messages seulement encadrent la phase 2, tous dans `protocol.py` :
 
 | Message | Ligne | Interprétation |
 |---|---|---|
-| `[SECURITY] PHASE 2: SECURITY NEGOTIATION` | `:71` | `handle_security` démarre |
-| `[SECURITY] Starting GSSAPI negotiation...` | `:95` | `UpgradeResponseRecord` déjà émis |
-| `[SECURITY] GSSAPI negotiation completed` | `:99` | Contexte établi, `wrap` actif |
+| `[SECURITY] PHASE 2: SECURITY NEGOTIATION` | `:77` | `handle_security` démarre |
+| `[SECURITY] Starting GSSAPI negotiation...` | `:110` | `UpgradeResponseRecord` déjà émis |
+| `[SECURITY] GSSAPI negotiation completed` | `:114` | Contexte établi, `wrap` actif |
 
 Si le troisième n'apparaît pas, l'échec est dans la boucle `update`. La
-trace complète est journalisée par `protocol.py:104` avec `exc_info=True`.
+trace complète est journalisée par `protocol.py:121` avec `exc_info=True`.
 
 Il faut ici démonter une idée reçue, car elle fait perdre un temps
 considérable en diagnostic. La pile de sécurité comporte bien trois traces
 DEBUG utiles, `Doing step` (`gssapi.py:124`), `NNS Handshake done`
 (`negotiate.py:75`) et, si `python-helperlib` est installé, un hexdump
-complet de chaque lecture et écriture (`socket.py:41-43` et `:47-49`), mais
+complet de chaque lecture et écriture (`socket.py:34-36` et `:40-42`), mais
 **`ADWS_LOG_LEVEL=DEBUG` ne les fait pas apparaître.** Trois mécanismes se
 conjuguent contre l'opérateur.
 
@@ -5480,10 +5570,10 @@ import a lieu dès le chargement du dispatcher
 s'appellent `src.nettcp.stream.gssapi.GSSAPIStream`,
 `src.nettcp.stream.negotiate.NegotiateStream` et
 `src.nettcp.stream.socket.SocketStream` (`gssapi.py:10`, `negotiate.py:11`,
-`socket.py:16`) : ils héritent du logger **racine**, pas du logger `adws`
+`socket.py:9`) : ils héritent du logger **racine**, pas du logger `adws`
 configuré par `Config.setup_logging`. Leur niveau effectif est donc `INFO`,
 quelle que soit la valeur de `ADWS_LOG_LEVEL`, et le test
-`log.isEnabledFor(logging.DEBUG)` de `socket.py:41` et `:47` est faux.
+`log.isEnabledFor(logging.DEBUG)` de `socket.py:34` et `:40` est faux.
 
 Pour réellement observer les tokens du handshake, il faut abaisser le niveau
 du logger racine, par exemple en ajoutant
@@ -5540,7 +5630,7 @@ lecture.
 
 | Message Windows | Origine serveur | Section du dépôt |
 |---|---|---|
-| `The remote endpoint has terminated the transport stream` | `protocol.py:105` a rendu `False` | 06 §1 et §2 |
+| `The remote endpoint has terminated the transport stream` | `protocol.py:122` a rendu `False` | 06 §1 et §2 |
 | `Le site distant a fermé le flux de transport` | idem, localisé | 06 §2 |
 | `Unable to find a default server…` | Jamais atteint le port 9389 | 06 §7 |
 | Cmdlet qui bloque jusqu'au timeout | Fault SOAP sans `RelatesTo` | 06 §6 |
@@ -5580,13 +5670,13 @@ identifiée, non implémentée.
    |                                                        |
    |  0x09 UpgradeRequestRecord                             |
    |  varint(21) "application/negotiate"          EN CLAIR  |
-   |------------------------------------------------------->|  protocol.py:49
+   |------------------------------------------------------->|  protocol.py:53
    |                                                        |  stocke pending_upgrade
    |                                                        |
    |  0x0A UpgradeResponseRecord (1 octet)        EN CLAIR   |
-   |<-------------------------------------------------------|  protocol.py:92
+   |<-------------------------------------------------------|  protocol.py:107
    |                                                        |
-   |                        [ GENSECStream installe MS-NNS ]|  protocol.py:96
+   |                        [ GENSECStream installe MS-NNS ]|  protocol.py:111
    |                                                        |
    |  16 01 00 HH LL || AuthPayload                         |
    |  HandshakeInProgress, taille big-endian                |
@@ -5622,19 +5712,19 @@ identifiée, non implémentée.
  ============ A PARTIR D'ICI : uint32 LE + GSS wrap ============
    |                                                        |
    |  <I len> || wrap( 0x0C PreambleEndRecord )             |
-   |------------------------------------------------------->|  protocol.py:133
+   |------------------------------------------------------->|  protocol.py:152
    |                                                        |
    |  <I len> || wrap( 0x0B PreambleAckRecord )             |
-   |<-------------------------------------------------------|  protocol.py:137
+   |<-------------------------------------------------------|  protocol.py:156
    |                                                        |
    |  <I len> || wrap( 0x06 varint(n) <XML binaire WCF> )   |
-   |------------------------------------------------------->|  protocol.py:140
+   |------------------------------------------------------->|  protocol.py:159
    |                                                        |  dispatcher.dispatch()
    |  <I len> || wrap( 0x06 varint(m) <XML binaire WCF> )   |
-   |<-------------------------------------------------------|  protocol.py:157
+   |<-------------------------------------------------------|  protocol.py:176
    |                                                        |
    |  <I len> || wrap( 0x07 EndRecord )                     |
-   |------------------------------------------------------->|  protocol.py:170
+   |------------------------------------------------------->|  protocol.py:189
    |                                                        |
 ```
 
@@ -5644,7 +5734,7 @@ répétés.
 - Le **`PreambleEndRecord` traverse le canal chiffré**, et il va du **client
   vers le serveur**. Contrairement à ce que son nom suggère, il n'appartient
   pas à la phase de préambule en clair : il arrive **après** le handshake,
-  donc scellé. `protocol.py:133-138` le traite dans `handle_messages` (la «
+  donc scellé. `protocol.py:152-157` le traite dans `handle_messages` (la «
   phase 3 » du code), pas dans `handle_preamble`, et y répond par un
   `PreambleAckRecord` (`0x0b`, `nmf.py:344-345`). Le client de référence
   vendoré confirme l'ordre : `src/nettcp/stream/nmf.py:37` installe
@@ -5661,7 +5751,7 @@ répétés.
 > PreambleEndRecord (0x0c) ───── serveur`, c'est-à-dire une émission par le
 > serveur, présentée comme le signal « sécurité OK ». Le sens est inversé :
 > c'est le client qui émet `0x0c` une fois le canal établi, et c'est le
-> serveur qui répond `0x0b` (`protocol.py:133-137`). Le signal « sécurité OK
+> serveur qui répond `0x0b` (`protocol.py:152-156`). Le signal « sécurité OK
 > » côté client, c'est le `HandshakeDone` (`0x14`), pas le
 > `PreambleEndRecord`.
 
@@ -5674,34 +5764,39 @@ d'anomalie.
 | Défaut | Emplacement | Effet |
 |---|---|---|
 | `UpgradeProtocol` non validé | `protocol.py:84` | Tout protocole d'upgrade accepté |
-| `HandshakeError` jamais émis | `protocol.py:103-105` | Windows ne reçoit aucun HRESULT |
+| `HandshakeError` jamais émis | `protocol.py:120-122` | Windows ne reçoit aucun HRESULT |
 | `negotiate` inexistant | `gssapi.py:146,156` | `AttributeError` si I/O avant handshake |
 | `error = None` non gardé | `negotiate.py:70-72` | `TypeError` au lieu d'`IOError` |
-| `SocketStream.read` partiel | `socket.py:34-39` | Retour court silencieux si le pair coupe |
-| `setblocking(1)` annule le timeout | `socket.py:32,51` | Connexion muette bloquante sans fin |
-| `stream._socket` inexistant | `protocol.py:164` | Réduction de timeout silencieusement perdue |
+| `SocketStream.read` partiel | `socket.py:27-32` | Retour court silencieux si le pair coupe |
+| `stream._socket` inexistant | `protocol.py:181-185` | Réduction de timeout silencieusement perdue |
 | `assert` sur lecture courte | `nmf.py:259` | `AssertionError` si le pair coupe net |
 
-Le sixième et le septième se renforcent l'un l'autre et méritent le détail.
-`connection.py:39` pose `settimeout(10)`, mais chaque `SocketStream.read`
-avec un compte appelle `setblocking(1)` (`socket.py:32`), équivalent
-documenté de `settimeout(None)` : le délai disparaît avant même la lecture
-du premier octet du préambule. `protocol.py:162-166` tente ensuite de le
-ramener à 2 secondes après la première réponse, via
-`self.stream._socket.settimeout(2)`, mais à ce stade `self.stream` est un
-`GENSECStream`, qui n'expose ni `_socket` ni `__getattr__` (le socket réel
-est deux niveaux plus bas, dans le `SocketStream` enveloppé par
-`NegotiateStream`). L'`AttributeError` est avalée par le `except Exception:
-pass` de `protocol.py:165-166`. Résultat net : aucun des deux délais n'est
-jamais actif après la phase 1, et le `except socket_timeout` de
-`protocol.py:115` est du code mort.
+Le sixième mérite le détail. `protocol.py:181-185` tente de ramener le délai
+à 2 secondes après chaque réponse, via `self.stream._socket.settimeout(2)`,
+mais à ce stade `self.stream` est un `GENSECStream`, qui n'expose ni
+`_socket` ni `__getattr__` (le socket réel est plus bas, dans le
+`SocketStream` qu'enveloppent `LimitedStream` puis `NegotiateStream`).
+L'`AttributeError` est avalée par le `except Exception: pass` de
+`protocol.py:184-185`. Résultat net : ce délai de 2 secondes n'est jamais
+posé, et c'est `ServerConfig.timeout` (300 secondes, posé en
+`connection.py:69` après l'authentification) qui règle seul l'inactivité de
+la phase 3 ; à son expiration, le `except socket_timeout` de
+`protocol.py:132` envoie l'`EndRecord` de clôture. Le défaut est sans effet
+aujourd'hui, mais le « réparer » en atteignant le vrai socket ramènerait à 2
+secondes le silence toléré entre deux cmdlets : c'est l'appel lui-même qu'il
+faudrait retirer. Jusqu'à samba-adws 1.0.3, le délai de 10 secondes posé à
+l'ouverture valait pour toute la connexion : un client PowerShell resté muet
+plus de 10 secondes entre deux cmdlets voyait sa requête suivante refusée («
+Broken pipe » côté client, ou fin de session), et une recherche lue
+lentement perdait son contexte d'énumération, comportement observé sur le DC
+de laboratoire avec la 1.0.3 et le module SambaAD.
 
 Le troisième mérite une note : `GENSECStream.write` et `GENSECStream.read`
 appellent `self.negotiate` si `client_ctx` est nul, mais `GENSECStream` ne
 définit que `negotiate_server`. Ce chemin est mort en pratique
-(`protocol.py:96-97` appelle toujours `negotiate_server` immédiatement après
-l'instanciation), mais c'est un vestige de copie depuis `GSSAPIStream`, qui
-lui possède bien `negotiate` (`gssapi.py:33`).
+(`protocol.py:111-112` appelle toujours `negotiate_server` immédiatement
+après l'instanciation), mais c'est un vestige de copie depuis
+`GSSAPIStream`, qui lui possède bien `negotiate` (`gssapi.py:33`).
 
 Enfin, un point de gouvernance de code : `src/nettcp/` et `src/wcf/` sont
 des bibliothèques vendorées, explicitement exclues des normes du projet dans
@@ -6814,7 +6909,7 @@ endroit est le durcissement le plus rentable de toute la couche.
   b"\x00" + encoded                     classes/handlers/dispatcher.py:49
         |  (prefixe MS-NBFSE vide)
         v
-  SizedEnvelopedMessageRecord           classes/server/protocol.py:153
+  SizedEnvelopedMessageRecord           classes/server/protocol.py:172
 ```
 
 ### Le rôle de `html_parser.py`
@@ -7709,8 +7804,8 @@ Conséquences, à connaître :
   atteindre.
 - **L'en-tête `ad:identity` n'existe pas** dans le protocole ni dans ce
   code. L'identité de l'appelant est portée par le contexte GSSAPI de la
-  connexion, pas par un en-tête SOAP, cf. `connection.py:56`, qui construit
-  le `session_info` transmis au dispatcher (`connection.py:57`), lequel le
+  connexion, pas par un en-tête SOAP, cf. `connection.py:66`, qui construit
+  le `session_info` transmis au dispatcher (`connection.py:70`), lequel le
   pousse dans chaque `BaseHandler` via le `HandlerRegistry`
   (`handler_registry.py:12`) puis dans `SambaDB` (`base.py:21`). Toute
   mention d'un en-tête `identity` serait une invention.
@@ -8602,21 +8697,24 @@ point unique par lequel passe tout message applicatif. Sa séquence :
   [7] b"\x00" + encoded                     dispatcher.py:49
         │     préfixe = table de dictionnaire dynamique vide
         ▼
-  bytes rendus à ProtocolHandler.handle_messages (protocol.py:147)
+  bytes rendus à ProtocolHandler.handle_messages (protocol.py:166)
 ```
 
 L'appelant est `ProtocolHandler.handle_messages`
-(`classes/server/protocol.py:107`), boucle de lecture de records NMF qui
+(`classes/server/protocol.py:124`), boucle de lecture de records NMF qui
 aiguille sur le champ `code` : `0x0c` (`PreambleEndRecord`) déclenche un
-`PreambleAckRecord` (`protocol.py:133-137`), `0x07` (`EndRecord`) ferme la
-conversation (`:170-173`), et `0x06` (`SizedEnvelopedMessageRecord`,
+`PreambleAckRecord` (`protocol.py:152-156`), `0x07` (`EndRecord`) ferme la
+conversation (`:189-192`), et `0x06` (`SizedEnvelopedMessageRecord`,
 `src/nettcp/nmf.py:348-349`) est le seul code qui atteigne le dispatcher
-(`:140`, appel en `:147`). La réponse est réemballée dans un
-`SizedEnvelopedMessageRecord` (`:153-156`) puis écrite sur le
+(`:159`, appel en `:166`). La réponse est réemballée dans un
+`SizedEnvelopedMessageRecord` (`:172-175`) puis écrite sur le
 `GENSECStream`, donc scellée GSSAPI à l'écriture. Détail d'exploitation :
-`protocol.py:164` abaisse ensuite le délai d'attente de la socket à deux
-secondes, si bien qu'une pause plus longue côté client se traduit par une
-fermeture de connexion, pas par une faute SOAP.
+`protocol.py:181-185` tente ensuite d'abaisser le délai d'attente de la
+socket à deux secondes, sans effet (`self.stream` n'a pas d'attribut
+`_socket`) ; le délai en vigueur est `ServerConfig.timeout`, 300 secondes,
+posé après l'authentification (`classes/server/connection.py:69`). Une pause
+plus longue côté client se traduit par une fermeture de connexion, pas par
+une faute SOAP.
 
 ### Le chemin d'erreur
 
@@ -9372,8 +9470,8 @@ chacun un attribut `Operation` valant `add`, `delete` ou `replace`
   une modification d'attribut mais un `modrdn`. Un `ldb.rename` est exécuté,
   les deux clés sont retirées du lot et le nouveau DN devient la cible. La
   moitié absente est reprise du DN analysé de l'objet
-  (`classes/directory/rename_target.py`, depuis 1.0.3), donc reste échappée :
-  jusqu'en 1.0.2, un déplacement seul recomposait le RDN non échappé et
+  (`classes/directory/rename_target.py`, depuis 1.0.3), donc reste échappée
+  : jusqu'en 1.0.2, un déplacement seul recomposait le RDN non échappé et
   échouait sur un nom contenant `+` ou `,`.
 2. `_modify_attrs` (`modify.py:64-71`) : les changements restants sont
   compilés en `ldb.Message` par `LdapAttrBuilder.build_message` avec le
@@ -10071,7 +10169,12 @@ C'est le point de fragilité architecturale du service. Le serveur est un
 `ForkingTCPServer` : **chaque connexion TCP est un processus distinct**, et
 le singleton `_INSTANCE` n'est donc partagé par aucun autre fork. Un `Pull`
 qui arriverait sur une autre connexion que son `Enumerate` recevrait la
-faute `Invalid or expired enumeration context`.
+faute `Invalid or expired enumeration context`. Pour la même raison, un
+contexte ne survit pas à sa connexion : une session restée muette plus de
+300 secondes (`ServerConfig.timeout`, posé en
+`classes/server/connection.py:69`) est fermée par le serveur, et le
+processus fils sort avec ses contextes, bien avant la TTL d'une heure.
+Jusqu'à samba-adws 1.0.3, ce délai était de 10 secondes.
 
 Ce qui sauve le montage, c'est que le client Windows **réutilise la même
 connexion `net.tcp`** pour toute la séquence `Enumerate`/`Pull`/`Release` :
@@ -10426,9 +10529,10 @@ Les pistes de contournement envisagées alors : passer par une connexion
 `ldapi://` authentifiée, ou déléguer l'identité GSSAPI du client jusqu'à la
 couche LDAP. **Corrigé en 1.0.3** par une voie plus simple : le gestionnaire
 pose lui-même l'opaque `remoteAddress` (une chaîne) avant la modification.
-Samba la lit avec `talloc_get_type()`, n'y reconnaît pas un `tsocket_address`
-et journalise donc le changement sans adresse client, mais ne le refuse plus
-(`documentation/01-architecture.md`, « Password change with the old password »).
+Samba la lit avec `talloc_get_type()`, n'y reconnaît pas un
+`tsocket_address` et journalise donc le changement sans adresse client, mais
+ne le refuse plus (`documentation/01-architecture.md`, « Password change
+with the old password »).
 
 ### Appartenances de groupe
 
@@ -10796,7 +10900,7 @@ Trois régimes se succèdent sur la même connexion TCP 9389.
 | Messages applicatifs | WCF binaire scellé Kerberos | Non, ciphertext |
 
 La bascule est nette : `ProtocolHandler.handle_security` remplace le
-`SocketStream` par un `GENSECStream` (`classes/server/protocol.py:96`) ;
+`SocketStream` par un `GENSECStream` (`classes/server/protocol.py:111`) ;
 toute écriture passe dès lors par `wrap` (`src/nettcp/stream/gssapi.py:150`)
 et toute lecture par `unwrap` (`:160`). Le contexte est établi par
 `samba.gensec`, mécanisme `spnego` (`:118`), avec les identifiants du compte
@@ -11165,38 +11269,56 @@ Valeurs relevées : requête `Get` RootDSE 486 octets, réponse 6833 octets
 |---|---|---|---|---|
 | 1 C→S | TCP | — | connexion sur 9389 | `classes/server/server.py:25` |
 | 2 S | serveur | — | fork du process enfant | `classes/server/server.py:25` |
-| 3 S | serveur | — | `settimeout(10)` | `classes/server/connection.py:39` |
-| 4 C→S | NMF | `0x00` | Version 1.0 | `classes/server/protocol.py:41` |
-| 5 C→S | NMF | `0x01` | Mode duplex | `classes/server/protocol.py:43` |
-| 6 C→S | NMF | `0x02` | Via `.../Windows/Resource` | `classes/server/protocol.py:45` |
-| 7 C→S | NMF | `0x03` | Encoding `BINARY_DICT` | `classes/server/protocol.py:47` |
-| 8 C→S | NMF | `0x09` | `application/negotiate` | `classes/server/protocol.py:49` |
-| 9 S→C | NMF | `0x0A` | UpgradeResponse | `classes/server/protocol.py:92` |
+| 3 S | serveur | — | `settimeout(10)`, `HANDSHAKE_TIMEOUT` | `classes/server/connection.py:33` |
+| 4 C→S | NMF | `0x00` | Version 1.0 | `classes/server/protocol.py:45` |
+| 5 C→S | NMF | `0x01` | Mode duplex | `classes/server/protocol.py:47` |
+| 6 C→S | NMF | `0x02` | Via `.../Windows/Resource` | `classes/server/protocol.py:49` |
+| 7 C→S | NMF | `0x03` | Encoding `BINARY_DICT` | `classes/server/protocol.py:51` |
+| 8 C→S | NMF | `0x09` | `application/negotiate` | `classes/server/protocol.py:53` |
+| 9 S→C | NMF | `0x0A` | UpgradeResponse | `classes/server/protocol.py:107` |
 | 10 C→S | NNS | `0x16` | token SPNEGO/AP-REQ | `src/nettcp/stream/negotiate.py:64` |
 | 11 S→C | NNS | `0x16`/`0x14` | tokens serveur, puis Done | `src/nettcp/stream/gssapi.py:123` |
-| 12 C→S | NMF | `0x0C` | PreambleEnd (scellé) | `classes/server/protocol.py:133` |
-| 13 S→C | NMF | `0x0B` | PreambleAck | `classes/server/protocol.py:137` |
-| 14 C→S | NMF | `0x06` | Get RootDSE, 486 o | `classes/server/protocol.py:140` |
+| 11 bis S | serveur | — | `settimeout(300)`, `ServerConfig.timeout` | `classes/server/connection.py:69` |
+| 12 C→S | NMF | `0x0C` | PreambleEnd (scellé) | `classes/server/protocol.py:152` |
+| 13 S→C | NMF | `0x0B` | PreambleAck | `classes/server/protocol.py:156` |
+| 14 C→S | NMF | `0x06` | Get RootDSE, 486 o | `classes/server/protocol.py:159` |
 | 15 S | WCF | — | dictionnaire + records → XML | `src/nettcp/nmf.py:363` |
 | 16 S | SOAP | — | `RequestContext.from_xml` | `classes/parsing/context.py:38` |
 | 17 S | routage | — | action → `GetHandler` | `classes/handlers/handler_registry.py:15` |
 | 18 S | LDB | — | `search(base="", SCOPE_BASE)` | `classes/handlers/get.py:122` |
-| 19 S→C | NMF | `0x06` | GetResponse RootDSE, 6833 o | `classes/server/protocol.py:153` |
-| 20 S | serveur | — | `settimeout(2)` | `classes/server/protocol.py:164` |
-| 21 C→S | NMF | `0x06` | Get sur le DN cible | `classes/server/protocol.py:140` |
+| 19 S→C | NMF | `0x06` | GetResponse RootDSE, 6833 o | `classes/server/protocol.py:172` |
+| 20 S | serveur | — | `settimeout(2)` tenté, sans effet | `classes/server/protocol.py:181-185` |
+| 21 C→S | NMF | `0x06` | Get sur le DN cible | `classes/server/protocol.py:159` |
 | 22 S | LDB | — | `search(base=dn, SCOPE_BASE)` | `classes/handlers/get.py:228` |
 | 23 S | rendu | — | `whole_object` ou projection IMDA | `classes/handlers/get.py:273-277` |
-| 24 S→C | NMF | `0x06` | GetResponse objet | `classes/server/protocol.py:153` |
-| 25 C→S | NMF | `0x07` | EndRecord | `classes/server/protocol.py:170` |
+| 24 S→C | NMF | `0x06` | GetResponse objet | `classes/server/protocol.py:172` |
+| 25 C→S | NMF | `0x07` | EndRecord | `classes/server/protocol.py:189` |
 
-L'étape 20 est une singularité de cette implémentation : après la première
-réponse, le délai d'attente de la socket tombe de 10 à **2 secondes**
-(`classes/server/connection.py:39` puis
-`classes/server/protocol.py:162-166`). Passé ce délai sans nouveau message,
-le serveur émet un `EndRecord` et ferme (`:119-125`), comportement visible
-dans `adws.log` à 10:03:43,233. D'où les connexions très courtes, souvent
-une par cmdlet : le client rouvre un canal neuf plutôt que d'en réutiliser
-un fermé.
+L'étape 20 est une singularité de cette implémentation : après chaque
+réponse, le code tente d'abaisser le délai d'attente de la socket à **2
+secondes** (`classes/server/protocol.py:181-185`), mais `self.stream` est
+alors un `GENSECStream`, qui n'a pas d'attribut `_socket` :
+l'`AttributeError` est avalée et le délai reste inchangé. Les délais
+effectifs sont les deux posés par `classes/server/connection.py` : 10
+secondes tant que le client n'est pas authentifié (`HANDSHAKE_TIMEOUT`,
+`:19`, étape 3), puis `ServerConfig.timeout`, 300 secondes, dès que la
+session existe (`:69`, `classes/server/config.py:20`, étape 11 bis), le
+silence toléré entre deux cmdlets. `SocketStream.read` lit par
+`self._socket.recv` (`src/nettcp/stream/socket.py:25` et `:28`) sans changer
+le mode de la socket : le délai s'applique à chaque lecture. Passé ce délai
+sans nouveau message, le serveur émet un `EndRecord` et ferme
+(`classes/server/protocol.py:132-142`, envoi en `:138`), comportement
+visible dans `adws.log` à 10:03:43,233 ; le process fils sort, et avec lui
+ses contextes d'énumération. WCF sépare de même les deux délais :
+`channelInitializationTimeout` (30 secondes) borne le handshake (ici, seules
+les lectures sont bornées, une à une), le `receiveTimeout` de
+`NetTcpBinding` (10 minutes par défaut) l'inactivité d'une session. Jusqu'à
+samba-adws 1.0.3, les 10 secondes valaient pour toute la connexion : un
+client PowerShell resté muet plus de 10 secondes entre deux cmdlets voyait
+sa requête suivante refusée (`Broken pipe` côté client, ou session close),
+et une recherche lue lentement perdait son contexte d'énumération, observé
+sur le DC de laboratoire avec samba-adws 1.0.3 et le module PowerShell
+SambaAD.
 
 ### La requête SOAP
 
@@ -11442,13 +11564,13 @@ Trois actions WS-Enumeration, sur la même connexion TCP.
 | Étape | Couche | Record NMF | Contenu | Code |
 |---|---|---|---|---|
 | 1–13 | — | — | identiques au scénario 1 | — |
-| 14 C→S | NMF | `0x06` | `Enumerate` + LdapQuery, 1338 o | `classes/server/protocol.py:140` |
+| 14 C→S | NMF | `0x06` | `Enumerate` + LdapQuery, 1338 o | `classes/server/protocol.py:159` |
 | 15 S | SOAP | — | extraction BaseObject/Filter/Scope | `classes/parsing/context.py:92-122` |
 | 16 S | filtre | — | normalisation du filtre LDAP | `classes/handlers/enumerate.py:93-98` |
 | 17 S | LDB | — | `search` **complet**, non paginé | `classes/handlers/enumerate.py:48-54` |
 | 18 S | cache | — | création du contexte UUID, TTL 3600 s | `classes/handlers/enumerate.py:61-68` |
 | 19 S→C | NMF | `0x06` | `EnumerateResponse`, 317 o | `classes/handlers/enumerate.py:106` |
-| 20 C→S | NMF | `0x06` | `Pull` n°1 + MaxElements, 555 o | `classes/server/protocol.py:140` |
+| 20 C→S | NMF | `0x06` | `Pull` n°1 + MaxElements, 555 o | `classes/server/protocol.py:159` |
 | 21 S | cache | — | `get_next_batch(max)` | `classes/enumeration/enumeration_context.py:26` |
 | 22 S | rendu | — | `whole_object` par item | `classes/handlers/pull.py:49-56` |
 | 23 S→C | NMF | `0x06` | `PullResponse`, 1169 o | `classes/handlers/pull.py:75` |
@@ -11456,7 +11578,7 @@ Trois actions WS-Enumeration, sur la même connexion TCP.
 | 25 S→C | NMF | `0x06` | `PullResponse` … `EndOfSequence` | `classes/handlers/pull.py:85-91` |
 | 26 C→S | NMF | `0x06` | `Release` | `classes/handlers/release.py:16` |
 | 27 S→C | NMF | `0x06` | `ReleaseResponse`, corps vide | `classes/handlers/release.py:42` |
-| 28 C→S | NMF | `0x07` | EndRecord | `classes/server/protocol.py:170` |
+| 28 C→S | NMF | `0x07` | EndRecord | `classes/server/protocol.py:189` |
 
 Les tailles 1338 / 317 / 555 / 1169 octets sont relevées dans `adws.log`
 (session du 3 juin 2026, 09:46:12), pour une recherche filtrée sur
@@ -11685,7 +11807,12 @@ d'une même connexion**. Trois propriétés en découlent, toutes vérifiables.
   connexion ne trouve pas le contexte et reçoit `Invalid or expired
   enumeration context` (`classes/handlers/pull.py:28-31`). Le fonctionnement
   repose entièrement sur le fait que le client réutilise la même connexion
-  TCP pour tout le cycle Enumerate/Pull/Release.
+  TCP pour tout le cycle Enumerate/Pull/Release, et sur le fait que cette
+  connexion reste ouverte : une session muette plus de 300 secondes
+  (`ServerConfig.timeout`, posé en `classes/server/connection.py:69`) est
+  close par le serveur, et le process fils sort avec ses contextes, quel que
+  soit leur TTL d'une heure. Jusqu'à samba-adws 1.0.3, ce délai était de 10
+  secondes : une recherche lue lentement perdait son contexte.
 - **La taille de lot par défaut diffère de la référence.** En l'absence de
   `MaxElements`, cette implémentation prend **100**
   (`classes/handlers/pull.py:20`), alors que le service Microsoft utilise
@@ -11744,7 +11871,7 @@ Set-ADAccountPassword adwsTest-User -Reset -NewPassword $resetPw `
 | Étape | Couche | Record NMF | Contenu | Code |
 |---|---|---|---|---|
 | 1–13 | — | — | préambule + GSSAPI | — |
-| 14 C→S | NMF | `0x06` | `transfer/Create` + `da:AddRequest` | `classes/server/protocol.py:140` |
+| 14 C→S | NMF | `0x06` | `transfer/Create` + `da:AddRequest` | `classes/server/protocol.py:159` |
 | 15 S | routage | — | `Create` → `CRUDHandler` | `src/handlers/handler_routing.py:39` |
 | 16 S | CRUD | — | suffixe `/create` → `CreateHandler` | `classes/handlers/crud.py:20-21` |
 | 17 S | parsing | — | `da:AttributeTypeAndValue` | `classes/parsing/attribute_parser.py:12-25` |
@@ -11756,7 +11883,7 @@ Set-ADAccountPassword adwsTest-User -Reset -NewPassword $resetPw `
 | 23 C→S | NMF | `0x06` | `SetPassword` (custom action) | `src/handlers/handler_routing.py:61` |
 | 24 S | LDB | — | `unicodePwd` en UTF-16LE guillemeté | `classes/handlers/set_password.py:39-43` |
 | 25 S→C | NMF | `0x06` | `SetPasswordResponse` vide | `classes/handlers/set_password.py:23-24` |
-| 26 C→S | NMF | `0x07` | EndRecord | `classes/server/protocol.py:170` |
+| 26 C→S | NMF | `0x07` | EndRecord | `classes/server/protocol.py:189` |
 
 Ce séquencement est attesté dans `adws.log`, réparti sur deux sessions dont
 voici les tailles réelles.
@@ -11999,8 +12126,8 @@ du client (`remoteAddress`) sur ce chemin, information qu'une connexion
 (`classes/handlers/change_password.py:27-29`). Le **reset administrateur
 fonctionne** ; c'est le seul écart fonctionnel connu et documenté sur le
 périmètre validé. **Corrigé en 1.0.3** : le gestionnaire pose l'opaque
-`remoteAddress` que Samba exige (`documentation/01-architecture.md`,
-« Password change with the old password »).
+`remoteAddress` que Samba exige (`documentation/01-architecture.md`, «
+Password change with the old password »).
 
 ## Scénario 4 : un échec authentifié — anatomie d'une faute
 
@@ -12024,7 +12151,7 @@ DC=samdom,DC=example,DC=com, entry does not exist!')
 
 | Étape | Couche | Record NMF | Contenu | Code |
 |---|---|---|---|---|
-| 1 C→S | NMF | `0x06` | `transfer/Delete`, 607 o | `classes/server/protocol.py:140` |
+| 1 C→S | NMF | `0x06` | `transfer/Delete`, 607 o | `classes/server/protocol.py:159` |
 | 2 S | WCF | — | payload → XML | `src/nettcp/nmf.py:363` |
 | 3 S | SOAP | — | contexte : action + msgid + DN | `classes/parsing/context.py:38` |
 | 4 S | routage | — | `Delete` → `TransferHandler` | `src/handlers/handler_routing.py:38` |
@@ -12033,7 +12160,7 @@ DC=samdom,DC=example,DC=com, entry does not exist!')
 | 7 S | faute | — | `directory_error(msgid, msg, code)` | `classes/faults/faults.py:13-22` |
 | 8 S | SOAP | — | enveloppe + `RelatesTo` | `classes/soap/soap_envelope.py:46-59` |
 | 9 S | WCF | — | XML → records + `\x00` | `classes/handlers/dispatcher.py:45-50` |
-| 10 S→C | NMF | `0x06` | fault SOAP, 1224 o | `classes/server/protocol.py:153` |
+| 10 S→C | NMF | `0x06` | fault SOAP, 1224 o | `classes/server/protocol.py:172` |
 
 Le point saillant : la faute est produite **par le handler**, pas par le
 dispatcher. `DeleteHandler` intercepte lui-même l'exception ldb et retourne
@@ -12240,7 +12367,7 @@ côté Windows, couche à suspecter, vérification, correction.
 | `STATUS_NO_SUCH_USER` (`0xC0000064`) côté serveur | Kerberos | `samba-tool spn list "$(hostname -s)$"` | `samba-tool spn add`, puis `klist purge` |
 | même erreur, SPN correct | horloge | `timedatectl` vs `w32tm /query /status` | resynchroniser (dérive > 5 min = échec) |
 | connexion fermée sans aucune trace serveur | réseau | `ss -tlnp` sur 9389, pare-feu | ouvrir 9389/tcp |
-| échange coupé après la 1re réponse | délai socket | `settimeout(2)` en `protocol.py:164` | augmenter le délai si le client tarde |
+| cmdlet en échec après une pause : `Broken pipe`, ou session close | délai d'inactivité | `[MESSAGES] ▶ Sending EndRecord to client` sans requête dans les 300 s précédentes | serveur 1.0.3 ou antérieur (10 s) : passer en 1.0.4 ; sinon relever `ServerConfig.timeout` (`classes/server/config.py:20`, sans variable d'environnement) |
 | gros objet tronqué / token non désencapsulé | cadrage | `_PLAINTEXT_CHUNK` vs `0xFC30` | ne pas relever `_PLAINTEXT_CHUNK` |
 
 ### Encodage NMF / WCF
@@ -12265,7 +12392,7 @@ côté Windows, couche à suspecter, vérification, correction.
 | `__str__ returned non-string (type NoneType)` | LDB | `str` sur un `MessageElement` | dérouler en `bytes` puis décoder |
 | `empty base DN at …/partition.c` | recherche | `<adlq:BaseObject>` vide | repli sur `naming_context` |
 | énumération silencieusement partielle | pagination | `WARNING` de troncature à 50000 | relever `MAX_RESULTS_PER_CONTEXT` |
-| `Invalid or expired enumeration context` | forking | Pull arrivé sur une autre connexion | conserver la connexion, ou persister le cache |
+| `Invalid or expired enumeration context` | forking | Pull arrivé sur une autre connexion, ou après plus de 300 s sans requête (10 s jusqu'en 1.0.3) | conserver la connexion, ou persister le cache ; serveur 1.0.3 ou antérieur : passer en 1.0.4 |
 | scope ignoré, recherche trop large | scope | valeur `<adlq:Scope>` hors `Base`/`OneLevel`/`Subtree` | comparer insensiblement à la casse |
 | `Insufficient access rights` | AD | reproduire en LDAP direct (`ldbedit`) | droit AD manquant, pas un bug ADWS |
 | `Failed to obtain remote address` | Samba | changement self-service de mot de passe | serveur 1.0.2 ou antérieur : passer en 1.0.3, ou utiliser `-Reset` |
@@ -12360,10 +12487,10 @@ Les préfixes entre crochets sont le vrai index de lecture.
 | Préfixe | Émetteur | Signification |
 |---|---|---|
 | `[LDB]` | `server.py:34-57` | vérification des backends au démarrage |
-| `[CONNECTION]` | `connection.py:31-70` | ouverture/fermeture, IP:port du client |
-| `[PREAMBLE]` | `protocol.py:33-63` | un record reçu par ligne |
-| `[SECURITY]` | `protocol.py:71-104` | upgrade + négociation GSSAPI |
-| `[MESSAGES]` | `protocol.py:109-177` | numéro et taille de chaque message |
+| `[CONNECTION]` | `connection.py:29-79` | ouverture/fermeture, IP:port du client |
+| `[PREAMBLE]` | `protocol.py:37-67` | un record reçu par ligne |
+| `[SECURITY]` | `protocol.py:77-121` | upgrade + négociation GSSAPI |
+| `[MESSAGES]` | `protocol.py:126-196` | numéro et taille de chaque message |
 | `[DISPATCH]` | `dispatcher.py:21-42` | action, MessageID, handler résolu |
 | `[<Handler>]` | `base.py:35-37` | cible traitée (`Root DSE` si absente) |
 | `[DB]` | `samba_db.py:27` | ouverture paresseuse de `SamDB` |
@@ -12425,10 +12552,10 @@ Trois flux ne passent pas par `adws`, ce qui explique des « logs manquants
   (encodage record par record, hexdumps) restent donc muets tant qu'on ne
   relève pas explicitement le niveau racine.
 - **Les hexdumps de socket.** `SocketStream` sait tracer les octets lus et
-  écrits (`src/nettcp/stream/socket.py:41-49`) mais uniquement si la
+  écrits (`src/nettcp/stream/socket.py:34-42`) mais uniquement si la
   bibliothèque optionnelle `helperlib` est installée **et** le logger en
   `DEBUG`. Sans elle, `print_hexdump` vaut `False` et la trace est
-  silencieusement désactivée (`:10-14`).
+  silencieusement désactivée (`:11-15`).
 
 ### Passer en mode verbeux
 
@@ -12439,9 +12566,9 @@ sudo journalctl -u samba-adws -f
 ```
 
 En `DEBUG`, on gagne les lignes `[SEND] <RecordName> (N bytes)`
-(`classes/server/protocol.py:187`), les `[MESSAGES]` de `Connection timeout`
-(`:117`), la trace du `PreambleEndRecord` reçu (`:134`) et les `Failed to
-search DN …` de la boucle de résolution du Get
+(`classes/server/protocol.py:208`), les `[MESSAGES]` de `Connection timeout`
+(`:134`), la trace du `PreambleEndRecord` reçu (`:153-155`) et les `Failed
+to search DN …` de la boucle de résolution du Get
 (`classes/handlers/get.py:240`).
 
 Pour la couche vendorée, il faut en plus relever le logger racine, par
@@ -12457,9 +12584,9 @@ Trois manques documentés, tous confirmés dans le code :
   (`classes/server/config.py:34`) ne contient ni `%(process)d` ni
   identifiant de connexion. Comme le serveur est un `ForkingTCPServer`, les
   lignes de connexions concurrentes s'entrelacent dans le même fichier sans
-  moyen de les démêler. Sur un DC réel où PowerShell ouvre une connexion par
-  cmdlet, c'est la gêne principale. Ajouter `%(process)d` au format est un
-  correctif d'une ligne.
+  moyen de les démêler. Sur un DC réel où plusieurs sessions PowerShell
+  restent connectées en même temps, c'est la gêne principale. Ajouter
+  `%(process)d` au format est un correctif d'une ligne.
 - **Pas de rotation côté journald.** Le `RotatingFileHandler` gère 10 Mo × 5
   (`classes/server/config.py:31-33`), mais la sortie console est dupliquée
   intégralement dans le journal systemd, sans plafond propre.

@@ -14,6 +14,10 @@ from classes.server.protocol import ProtocolHandler
 
 BANNER = "=" * 70
 
+# Seconds the server waits for each read before the client has authenticated.
+# Short, so that a peer that connects and goes silent frees its process soon.
+HANDSHAKE_TIMEOUT = 10
+
 
 # Handles one client connection, with each protocol phase kept separate.
 class ConnectionHandler(BaseRequestHandler):
@@ -26,7 +30,7 @@ class ConnectionHandler(BaseRequestHandler):
         peer = f"{self.client_address[0]}:{self.client_address[1]}"
         self._edge("╔═ NEW CLIENT CONNECTION ═╗", peer)
         try:
-            self.request.settimeout(10)
+            self.request.settimeout(HANDSHAKE_TIMEOUT)
             self._serve(peer)
         except MessageSizeExceeded as e:
             self.logger.warning(f"[LIMIT] {peer} refused and disconnected: {e}")
@@ -43,6 +47,11 @@ class ConnectionHandler(BaseRequestHandler):
     # This used to build `system_session()` at that point instead, so a caller
     # was authenticated and then discarded, and every request that followed ran
     # with rights nobody had proved.
+    #
+    # Once authenticated, a session stays open while its client is silent for
+    # up to `config.server.timeout` seconds, as a WCF service keeps an idle
+    # session until its `receiveTimeout`. It used to end after 10, which broke
+    # the next request of a client that paused, and lost its enumerations.
     def _serve(self, peer: str) -> None:
         self.stream = LimitedStream(
             SocketStream(self.request), self.config.server.max_message_size,
@@ -57,6 +66,7 @@ class ConnectionHandler(BaseRequestHandler):
         session_info = identity.required(phases.stream, self.logger, peer)
         if session_info is None:
             return
+        self.request.settimeout(self.config.server.timeout)
         dispatcher = ADWSDispatcher(self.logger, session_info=session_info, peer=peer)
         if not phases.handle_messages(dispatcher):
             self.logger.warning("[MESSAGES] Message exchange failed")

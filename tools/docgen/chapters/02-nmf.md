@@ -46,7 +46,7 @@ toujours l'initiateur ; le serveur souverain n'émet jamais de `VersionRecord`,
 de `ModeRecord`, de `ViaRecord` ni de `KnownEncodingRecord`.
 
 Dans ce projet, le vocabulaire du code reflète cette asymétrie : la classe
-serveur `ProtocolHandler` (`classes/server/protocol.py:21`) ne sait que *lire*
+serveur `ProtocolHandler` (`classes/server/protocol.py:23`) ne sait que *lire*
 les records de propriété, tandis que la classe cliente `NMFStream`
 (`src/nettcp/stream/nmf.py:11`), utilisée uniquement par l'outillage de debug,
 sait les *produire*.
@@ -85,7 +85,7 @@ Dans l'implémentation, l'énumération `Mode` est déclarée en
 `src/nettcp/nmf.py:187-191` avec les quatre valeurs. Le client de debug fixe
 `ModeRecord(Mode=2)` en dur (`src/nettcp/stream/nmf.py:22`). Côté serveur,
 `ProtocolHandler.handle_preamble` journalise la réception du `ModeRecord`
-(`classes/server/protocol.py:43-44`) mais **ne vérifie pas** la valeur : une
+(`classes/server/protocol.py:47-48`) mais **ne vérifie pas** la valeur : une
 session annoncée Simplex ou Singleton-Sized serait traitée comme du Duplex.
 
 ## Position dans l'empilement, avant et après l'*upgrade*
@@ -115,9 +115,9 @@ AVANT l'upgrade                      APRÈS l'upgrade
 
 Cette lecture est directement vérifiable dans le code : après
 `handle_security`, `self.stream` est remplacé par un `GENSECStream`
-(`classes/server/protocol.py:96`), et c'est ce flux déchiffrant qui est passé à
+(`classes/server/protocol.py:111`), et c'est ce flux déchiffrant qui est passé à
 `nmf.Record.parse_stream` dans la boucle de messages
-(`classes/server/protocol.py:114`). L'octet de type de record lui-même est donc
+(`classes/server/protocol.py:131`). L'octet de type de record lui-même est donc
 lu à travers `GENSECStream.read(1)`, c'est-à-dire après désencapsulation.
 
 Le schéma d'empilement de `documentation/03-protocole.md:8-21` place GSSAPI
@@ -356,7 +356,7 @@ lui, annonce `<ca:Server>1.0.0</ca:Server>` et ne reprend `1.1` que dans
 observé dans ce dépôt.
 
 Le serveur souverain n'inspecte ni `MajorVersion` ni `MinorVersion`
-(`classes/server/protocol.py:41-42` se contente d'un message de journal) et
+(`classes/server/protocol.py:45-46` se contente d'un message de journal) et
 n'émet donc jamais le fault `UnsupportedVersion`.
 
 ## KnownEncodingRecord : la table complète
@@ -380,7 +380,7 @@ déclare **que** les valeurs 3 à 8 ; les trois encodages SOAP 1.1 sont absents.
 Comme le champ est décodé par `as_enum('B', KnownEncoding)`
 (`src/nettcp/nmf.py:153-170`), une valeur hors énumération lève un `ValueError`
 lors de la construction du membre, exception qui remonte jusqu'au
-`except Exception` de `handle_preamble` (`classes/server/protocol.py:65`) et
+`except Exception` de `handle_preamble` (`classes/server/protocol.py:71`) et
 provoque la fermeture de la connexion sans réponse. Autrement dit, **ce serveur
 rejette de fait tout encodage SOAP 1.1**, ce qui est cohérent avec ADWS mais
 n'est pas une validation explicite : c'est un effet de bord du typage.
@@ -395,7 +395,7 @@ dispatcher préfixe systématiquement ses réponses d'un octet `0x00` correspond
 pas avec l'encodage `0x07`.
 
 > Le serveur **ne vérifie pas** la valeur reçue : `handle_preamble` se contente
-> de journaliser (`classes/server/protocol.py:47-48`). Un client qui
+> de journaliser (`classes/server/protocol.py:51-52`). Un client qui
 > annoncerait `0x03` (SOAP 1.2 texte) serait accepté au préambule, puis
 > échouerait au premier message quand le décodeur binaire tenterait de lire une
 > table de dictionnaire dans du XML textuel. Le fault normatif
@@ -553,7 +553,7 @@ comme adresse de gestionnaire d'abonnement
 
 **Ce que le serveur souverain fait du Via : rien.** Le record est lu, son champ
 `Via` est peuplé, et `handle_preamble` se contente de journaliser
-« ViaRecord received from client » (`classes/server/protocol.py:45-46`). Aucune
+« ViaRecord received from client » (`classes/server/protocol.py:49-50`). Aucune
 comparaison de nom d'hôte, aucune validation de chemin, aucun routage. Une
 recherche sur `ViaRecord` dans les sources ne remonte que la déclaration de la
 classe et le constructeur du client de debug.
@@ -633,9 +633,9 @@ Ancrages : côté client de debug, `PreambleEndRecord.to_bytes` est écrit sur
 `self._inner` *après* que celui-ci a été remplacé par un `GSSAPIStream`
 (`src/nettcp/stream/nmf.py:37-42`). Côté serveur, le `0x0C` n'est pas traité en
 phase 1 mais dans la boucle de messages, sur le flux déchiffrant :
-`classes/server/protocol.py:133-138` intercepte le code `0x0c`, répond
+`classes/server/protocol.py:152-157` intercepte le code `0x0c`, répond
 `PreambleAckRecord` puis boucle. La branche `0x0c` de `handle_preamble`
-(`classes/server/protocol.py:55-60`) n'est atteinte que par un client qui
+(`classes/server/protocol.py:59-64`) n'est atteinte que par un client qui
 n'aurait pas demandé d'*upgrade* — cas qui échoue immédiatement après, puisque
 `handle_security` exige un record `0x09`.
 
@@ -644,24 +644,24 @@ n'aurait pas demandé d'*upgrade* — cas qui échoue immédiatement après, pui
 | Élément | Validé ? | Où |
 |---|---|---|
 | Code de record connu | oui, implicitement | `src/nettcp/nmf.py:262` (KeyError) |
-| Ordre des records | non | `classes/server/protocol.py:37-63` |
+| Ordre des records | non | `classes/server/protocol.py:41-67` |
 | Présence du VersionRecord | non | idem |
-| Valeur de version 1.0 | non | `classes/server/protocol.py:41-42` |
+| Valeur de version 1.0 | non | `classes/server/protocol.py:45-46` |
 | Valeur du mode | partiellement | `ValueError` si hors 1-4 |
-| Longueur / contenu du Via | non | `classes/server/protocol.py:45-46` |
+| Longueur / contenu du Via | non | `classes/server/protocol.py:49-50` |
 | Valeur d'encodage | partiellement | `ValueError` si hors 3-8 |
 | Chaîne d'*upgrade* | non | `classes/server/protocol.py:84` |
-| Présence de l'*upgrade* | **oui** | `classes/server/protocol.py:84-86` |
+| Présence de l'*upgrade* | **oui** | `classes/server/protocol.py:90-92` |
 
 La dernière ligne est la propriété de sécurité essentielle : **il n'existe pas
 de chemin non authentifié**. Une connexion qui enverrait un préambule complet
 suivi de `PreambleEndRecord` sans `UpgradeRequestRecord` verrait
 `handle_preamble` émettre un `PreambleAckRecord`
-(`classes/server/protocol.py:57-58`) puis renvoyer `True` ; `handle_security`
+(`classes/server/protocol.py:61-62`) puis renvoyer `True` ; `handle_security`
 lirait alors le record suivant, constaterait qu'il ne vaut pas `0x09` et
-renverrait `False` (`classes/server/protocol.py:84-86`).
+renverrait `False` (`classes/server/protocol.py:90-92`).
 `ConnectionHandler.handle` interrompt le traitement
-(`classes/server/connection.py:50-52`) et la connexion est fermée. L'acquittement
+(`classes/server/connection.py:63-65`) et la connexion est fermée. L'acquittement
 de préambule est donc bien émis en clair dans ce cas dégénéré, mais **aucun
 message applicatif ne peut suivre** : la phase 3 n'est jamais atteinte.
 
@@ -689,9 +689,9 @@ pas noyer les journaux. La méthode `payload_to_xml`
 le dictionnaire in-band, parse les records NBFX et rend du XML texte.
 
 Côté émission, le serveur construit le record dans la boucle de messages
-(`classes/server/protocol.py:153-157`) à partir des octets rendus par le
+(`classes/server/protocol.py:172-176`) à partir des octets rendus par le
 dispatcher, puis l'écrit via `send_record`
-(`classes/server/protocol.py:183-188`).
+(`classes/server/protocol.py:204-209`).
 
 ## Hexdump annoté d'un SizedEnvelopeRecord
 
@@ -811,7 +811,8 @@ Les réglages par défaut du service Windows sont les suivants :
 | Paramètre | Valeur Microsoft | Équivalent ici |
 |---|---|---|
 | `maxReceivedMessageSize` | 1 048 576 (1 Mio) | aucun |
-| `receiveTimeout` | `00:10:00` | 10 s puis neutralisé |
+| `receiveTimeout` | `00:10:00` | 300 s d'inactivité une fois authentifié (`ServerConfig.timeout`) |
+| `channelInitializationTimeout` | `00:00:30` (défaut WCF) | 10 s par lecture avant authentification (`HANDSHAKE_TIMEOUT`) |
 | `maxArrayLength` | 16 384 | aucun |
 | `maxStringContentLength` | 32 768 | aucun |
 | `maxDepth` | 10 | aucun |
@@ -832,13 +833,17 @@ mémoire du processus fils. C'est, avec le varint non borné, le deuxième point
 de durcissement identifié pour la phase 5.
 
 Le parallélisme mérite la même prudence. La valeur `max_connections = 128` de
-`classes/server/config.py:17` est déclarée mais **jamais lue** : le constructeur
+`classes/server/config.py:19` est déclarée mais **jamais lue** : le constructeur
 de `socketserver.ForkingTCPServer` (`classes/server/server.py:25-29`) ne reçoit
 que l'adresse, la classe de handler et `bind_and_activate=False`. Le seul
 plafond effectif est donc `ForkingMixIn.max_children`, dont la valeur par défaut
 dans la bibliothèque standard Python est 40 et que ce projet ne surcharge pas.
-Il n'existe pas non plus d'équivalent au `MaxConcurrentCalls` de Microsoft,
-puisqu'un processus fils ne traite jamais qu'un message à la fois.
+Une session authentifiée restée silencieuse conserve son processus fils
+(environ 35 Mo mesurés sur le contrôleur de laboratoire) et l'une de ces
+40 places jusqu'à l'expiration de son délai d'inactivité de 300 secondes (voir
+« Le timeout, en théorie et dans le code »). Il n'existe pas non plus
+d'équivalent au `MaxConcurrentCalls` de Microsoft, puisqu'un processus fils ne
+traite jamais qu'un message à la fois.
 
 ## Le cas UnsizedEnvelopeRecord
 
@@ -875,17 +880,17 @@ Comportement du serveur souverain :
 
 | Événement | Réaction | Ancrage |
 |---|---|---|
-| `EndRecord` reçu | journalise, sort de la boucle, ferme | `classes/server/protocol.py:170-173` |
-| `socket.timeout` en lecture | émet un `EndRecord`, puis ferme | `classes/server/protocol.py:115-125` |
-| `ConnectionResetError` | émet un `EndRecord`, puis ferme | même bloc `except`, ligne 115 |
-| `BrokenPipeError` | émet un `EndRecord` (échec avalé) | même bloc `except`, ligne 115 |
-| `EOFError` / `OSError` | ferme sans rien émettre | `classes/server/protocol.py:126-129` |
-| Code de record inattendu | journalise un avertissement, ferme | `classes/server/protocol.py:175-177` |
-| Exception quelconque | journalise la trace, ferme | `classes/server/protocol.py:179-181` |
+| `EndRecord` reçu | journalise, sort de la boucle, ferme | `classes/server/protocol.py:189-192` |
+| `socket.timeout` en lecture (300 s sans record) | émet un `EndRecord`, puis ferme | `classes/server/protocol.py:132-142` |
+| `ConnectionResetError` | émet un `EndRecord`, puis ferme | même bloc `except`, ligne 132 |
+| `BrokenPipeError` | émet un `EndRecord` (échec avalé) | même bloc `except`, ligne 132 |
+| `EOFError` / `OSError` | ferme sans rien émettre | `classes/server/protocol.py:145-148` |
+| Code de record inattendu | journalise un avertissement, ferme | `classes/server/protocol.py:194-196` |
+| Exception quelconque | journalise la trace, ferme | `classes/server/protocol.py:200-202` |
 
 Le cas `BrokenPipeError` mérite d'être lu littéralement : le code tente d'écrire
 un `EndRecord` sur un tube déjà rompu, et l'échec de cette écriture est absorbé
-par un `except Exception: pass` (`classes/server/protocol.py:123-124`). La
+par un `except Exception: pass` (`classes/server/protocol.py:140-141`). La
 tentative est donc systématiquement vaine, mais sans conséquence.
 
 Le serveur **n'accuse pas réception** d'un `EndRecord` client : il ne renvoie
@@ -893,40 +898,72 @@ pas de `EndRecord` en écho, il se contente de sortir.
 
 ## Le timeout, en théorie et dans le code
 
-`ConnectionHandler.handle` pose `self.request.settimeout(10)`
-(`classes/server/connection.py:39`), et la boucle de messages tente de réduire
-ce délai à deux secondes après la première réponse
-(`classes/server/protocol.py:163-166`). La lecture attentive du code montre que
-ni l'un ni l'autre ne prend effet durablement :
+Deux délais se succèdent sur la socket de la connexion :
 
-- `SocketStream.read(count)` appelle `self._socket.setblocking(1)`
- (`src/nettcp/stream/socket.py:32`) et `SocketStream.write` fait de même
- (`src/nettcp/stream/socket.py:51`). Or, en Python, `setblocking(True)` est
- strictement équivalent à `settimeout(None)` : **le délai de 10 secondes est
- effacé dès la première lecture ou écriture**.
-- La réduction à 2 secondes cible `self.stream._socket`, mais `self.stream` est
- à ce stade un `GENSECStream`, qui n'expose pas d'attribut `_socket` —
- l'`AttributeError` est avalée par le `except Exception: pass` de
- `classes/server/protocol.py:165-166`.
+- **Avant l'authentification**, `ConnectionHandler.handle` pose
+ `self.request.settimeout(HANDSHAKE_TIMEOUT)`
+ (`classes/server/connection.py:33`), constante valant 10 secondes
+ (`classes/server/connection.py:19`). Ce délai
+ borne chaque lecture du préambule et de la négociation GSSAPI, pour qu'un pair
+ qui se connecte puis se tait libère vite son processus fils. C'est une borne
+ par lecture et non sur l'ensemble du handshake : un pair qui envoie des
+ records de préambule à moins de 10 secondes d'intervalle garde son processus
+ sans limite de durée, défaut antérieur à la version 1.0.4. Une
+ expiration à ce stade tombe dans le `except Exception` de `handle_preamble` ou
+ de `handle_security` (`classes/server/protocol.py:71-73`, `:120-122`) : la
+ connexion est fermée sans `EndRecord`.
+- **Une fois la session établie** par `identity.required(...)`
+ (`classes/server/connection.py:66`), `_serve` remplace ce délai par
+ `self.config.server.timeout` (`classes/server/connection.py:69`), soit les
+ 300 secondes de `ServerConfig.timeout` (`classes/server/config.py:20`) : c'est
+ le délai d'inactivité d'une session authentifiée.
 
-Conséquence : la branche `except socket_timeout` de
-`classes/server/protocol.py:115` n'est, en lecture du code, jamais empruntée, et
-le processus fils reste bloqué en `recv` jusqu'à ce que le client ferme. Si le
-client émet un RST, `ConnectionResetError` est levée et le serveur émet un
-`EndRecord` de courtoisie ; si le client ferme proprement, la chaîne d'appels
-est la suivante :
+Ces délais sont effectivement appliqués : `SocketStream.read` appelle
+directement `self._socket.recv` (`src/nettcp/stream/socket.py:25` et `:28`) et
+ne repasse plus la socket en mode bloquant. Quand la lecture d'un record expire
+en phase 3, la branche `except socket_timeout` de
+`classes/server/protocol.py:132` émet un `EndRecord`
+(`classes/server/protocol.py:138`) et `handle_messages` rend la main ; la
+connexion se ferme et le processus fils se termine. Les contextes
+d'énumération, conservés dans une variable globale de ce processus
+(`src/enumeration/enumeration.py`), disparaissent avec lui.
+
+Côté Microsoft, le `receiveTimeout` de la liaison (`00:10:00` par défaut) est
+le délai au-delà duquel un service WCF ferme une session qui n'a reçu aucun
+message applicatif, et `channelInitializationTimeout` (30 s par défaut) borne
+l'authentification d'une connexion TCP entrante. Ce projet retient 300 secondes
+après l'authentification et 10 secondes par lecture avant, sans borne sur la
+durée totale du handshake.
+
+> **Historique.** Jusqu'à samba-adws 1.0.3, les 10 secondes valaient pour toute
+> la connexion. Un client PowerShell resté silencieux plus de 10 secondes entre
+> deux cmdlets voyait sa requête suivante refusée (« Broken pipe » côté client,
+> ou session terminée), et une recherche lue lentement perdait son contexte
+> d'énumération. Constat fait sur le contrôleur de laboratoire avec
+> samba-adws 1.0.3 et le module PowerShell SambaAD.
+
+La boucle de messages tente en outre de réduire le délai à deux secondes après
+chaque réponse (`classes/server/protocol.py:181-185`), sans effet : elle cible
+`self.stream._socket`, mais `self.stream` est à ce stade un `GENSECStream`, qui
+n'expose pas d'attribut `_socket` — l'`AttributeError` est avalée par le
+`except Exception: pass` de `classes/server/protocol.py:184-185`.
+
+Les autres fins de session ne dépendent pas du délai. Si le client émet un RST,
+`ConnectionResetError` est levée et le serveur émet un `EndRecord` de
+courtoisie ; si le client ferme proprement, la chaîne d'appels est la
+suivante :
 
 - `GENSECStream.read(1)` a son `_readcache` vide et appelle
  `NegotiateStream.read` (`src/nettcp/stream/gssapi.py:162-166`) ;
 - le handshake étant terminé, celui-ci lit quatre octets d'en-tête
  (`src/nettcp/stream/negotiate.py:79`) ;
 - `SocketStream.read(4)` sort de sa boucle sur `if not d: break`
- (`src/nettcp/stream/socket.py:36-37`) et rend `b''` ;
+ (`src/nettcp/stream/socket.py:29-30`) et rend `b''` ;
 - `struct.unpack('<I', b'')` lève une `struct.error`.
 
 `struct.error` n'est ni `OSError` ni `EOFError` : elle échappe donc au
-`except (EOFError, OSError)` de `classes/server/protocol.py:126` et tombe dans
-le `except Exception` général de la ligne 179, produisant une trace d'erreur
+`except (EOFError, OSError)` de `classes/server/protocol.py:145` et tombe dans
+le `except Exception` général de la ligne 200, produisant une trace d'erreur
 complète pour ce qui est une déconnexion normale. Le garde-fou prévu pour ce
 cas — `raise IOError('connection closed mid-message')`,
 `src/nettcp/stream/gssapi.py:164-165` — n'est jamais atteint, puisque
@@ -946,14 +983,14 @@ actuelle :
 
 Le mécanisme est uniforme. Chacune des trois phases de `ProtocolHandler` est
 enveloppée dans un `try` / `except Exception` qui journalise et renvoie `False`
-(`classes/server/protocol.py:65-67`, `:103-105`, `:179-181`).
+(`classes/server/protocol.py:71-73`, `:120-122`, `:200-202`).
 `ConnectionHandler.handle` teste ces retours et sort du bloc `try` sans écrire
-sur le socket (`classes/server/connection.py:45-60`) ; `socketserver` ferme
+sur le socket (`classes/server/connection.py:60-72`) ; `socketserver` ferme
 alors la socket. Les seules exceptions attrapées nommément au niveau connexion
 sont `BrokenPipeError`, `ConnectionResetError` et `EOFError`
-(`classes/server/connection.py:62-63`), traitées comme une déconnexion normale ;
+(`classes/server/connection.py:37-38`), traitées comme une déconnexion normale ;
 tout le reste tombe dans un `except Exception` qui journalise une trace
-(`classes/server/connection.py:64-65`).
+(`classes/server/connection.py:39-40`).
 
 Les déclencheurs concrets, par ordre de probabilité :
 
@@ -1030,7 +1067,7 @@ concerne exclusivement ce second mécanisme.
 | `src/nettcp/stream/nmf.py` | Émetteur de préambule côté client (debug) |
 | `src/nettcp/protocol2xml.py` | Rejeu de traces, dictionnaire in-band |
 | `classes/server/protocol.py` | Machine d'état des trois phases côté serveur |
-| `classes/server/connection.py` | Cycle de vie d'une connexion, timeout initial |
+| `classes/server/connection.py` | Cycle de vie d'une connexion, délais de handshake (10 s) et d'inactivité (300 s) |
 | `tools/work/proxy.py` | Proxy de capture/rejeu, hors runtime |
 
 ## Le lecteur générique de records
@@ -1044,7 +1081,7 @@ chaque classe de record porte un `code` et une liste `fields` de couples
  l'outillage de rejeu de traces.
 - `Record.parse_stream(stream)` (`src/nettcp/nmf.py:255-273`) — décodage
  incrémental depuis un flux. **C'est le seul chemin utilisé par le serveur**
- (`classes/server/protocol.py:38`, `:80`, `:114`).
+ (`classes/server/protocol.py:42`, `:86`, `:131`).
 - `Record.to_bytes` (`src/nettcp/nmf.py:275-287`) — encodage, avec
  journalisation du champ fautif en cas d'échec.
 
@@ -1205,10 +1242,11 @@ Par ordre décroissant de rapport bénéfice/coût :
  d'erreur côté PowerShell.
 - **4.** Valider explicitement mode, encodage et chaîne d'*upgrade*, plutôt que
  de s'en remettre aux exceptions de l'énumération.
-- **5.** Réparer la gestion des délais : remplacer les `setblocking(1)` de
- `src/nettcp/stream/socket.py` par un `settimeout` explicite, et cibler la
- socket réelle plutôt que `self.stream._socket` dans
- `classes/server/protocol.py:164`.
+- **5.** Supprimer la réduction du délai à 2 secondes de
+ `classes/server/protocol.py:181-185`, sans effet aujourd'hui : appliquée à la
+ socket réelle, elle ramènerait le délai d'inactivité de 300 à 2 secondes et
+ couperait la session entre deux cmdlets. Les `setblocking(1)` de
+ `src/nettcp/stream/socket.py` ont déjà été retirés.
 - **6.** Traiter la fermeture propre du client (`recv` rendant `b''`) comme un
  événement normal, pour cesser de journaliser une trace d'erreur à chaque fin
  de session.

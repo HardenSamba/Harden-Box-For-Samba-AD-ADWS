@@ -8,6 +8,7 @@ Errors actually encountered in real runs, with their causes and their fixes.
 |---|---|
 | `STATUS_NO_SUCH_USER` on connect | [§ Kerberos / SPN](#1-kerberos--spn) |
 | `Le site distant a fermé le flux de transport` | [§ Connection closed](#2-connection-closed-on-the-windows-side) |
+| A cmdlet fails after a pause: `Broken pipe`, or `Invalid or expired enumeration context` | [§ Connection closed](#2-connection-closed-on-the-windows-side), cause 4 |
 | `Élément de fin '…' attendu, trouvé '…'` | [§ Malformed XML](#3-expected-end-element) |
 | `[PULL] Error: __str__ returned non-string` | [§ MessageElement](#4-pull-error-__str__-returned-non-string) |
 | `[ENUMERATE] Search failed: empty base DN` | [§ Empty base DN](#5-empty-base-dn) |
@@ -15,6 +16,7 @@ Errors actually encountered in real runs, with their causes and their fixes.
 | `Unable to find a default server` / ADAC does not connect (`1355`) | [§ ADWS discovery](#7-unable-to-find-a-default-server) |
 | Mutations refused | [§ Insufficient rights](#8-insufficient-rights) |
 | Write with accented characters → `ADServerDownException` / `undefined entity` | [§ Non-ASCII characters](#9-non-ascii-characters-in-a-write) |
+| New connections hang while other sessions are open | [§ Forty connections](#12-new-connections-hang-while-other-sessions-are-open) |
 | A connection drops with no fault, log says `[LIMIT]` | [§ Announced size](#10-a-connection-is-closed-on-the-announced-size) |
 | `New-ADComputer` / ADAC *New Computer* → `Failed to parse request XML: not well-formed (invalid token)`, object created but disabled | [§ Characters XML cannot carry](#11-failed-to-parse-request-xml-not-well-formed-invalid-token) |
 
@@ -85,6 +87,7 @@ Get-ADUser : Le site distant a fermé le flux de transport.
 1. **GSSAPI error** during the preamble (see [§ 1](#1-kerberos--spn)).
 2. **Handler crash** on the server side: the dispatcher layer normally converts it into a SOAP fault, but an exception in the WCF/NMF layer cuts the raw connection.
 3. **Firewall** closing the connection after a delay.
+4. **Idle session closed by the server.** An authenticated session that receives no request for 5 minutes is ended by samba-adws (10 seconds before authentication). A client that keeps its connection between cmdlets then finds it closed: its next request fails (`Broken pipe`, or the session ends without an answer), and a search whose next page it asks for afterwards gets `Invalid or expired enumeration context`. Up to samba-adws 1.0.3 this happened after 10 seconds; observed with the SambaAD PowerShell module, whose second cmdlet typed in a console usually failed.
 
 ### Diagnosis
 
@@ -94,7 +97,7 @@ On the DC:
 sudo journalctl -u samba-adws -n 200 --no-pager
 ```
 
-Look for the last trace before the close. If it is a `Traceback`, this is a server bug; if it is `[CONNECTION CLOSED]` with no error, it is most likely a network issue.
+Look for the last trace before the close. If it is a `Traceback`, this is a server bug. If it is `[MESSAGES] ▶ Sending EndRecord to client` followed by `[CONNECTION CLOSED]`, with no request in the 5 minutes before, the server ended an idle session (cause 4; at the `DEBUG` level the line before reads `[MESSAGES] ⏱ Connection timeout (no more client messages)`). If it is `[CONNECTION CLOSED]` with no error and no timeout, it is most likely a network issue.
 
 ---
 
@@ -542,6 +545,30 @@ Verified 11 September 2026 from a Windows 11 client: `New-ADComputer` in its
 four forms (plain, `-Enabled -DNSHostName -Description`, `-ManagedBy`,
 pre-Windows 2000), and the Administrative Center's *New > Computer* dialog,
 each leaving an enabled account (`userAccountControl` 4096) with a password.
+
+---
+
+## 12. New connections hang while other sessions are open
+
+### Symptom
+
+Clients that are already connected keep working, but a new console or tool cannot connect: its first cmdlet waits, then fails with `Unable to contact the server` or the Windows equivalent, `Impossible de contacter le serveur`.
+
+### Cause
+
+Deduced from the code, not reproduced on a controller. The server forks one process per connection and runs at most 40 at once (`socketserver.ForkingMixIn.max_children`, left at its default). While 40 are alive, the listener accepts nothing until one of them ends; connections then wait in a backlog of 5, and the others time out. Since 1.0.4 an authenticated session that goes silent keeps its process for up to 5 minutes (see [cause 4 in § 2](#2-connection-closed-on-the-windows-side)), so 40 sessions that ran a cmdlet in the last 5 minutes are enough. A PowerShell session using the SambaAD module keeps one connection per ADWS endpoint it has used, up to five.
+
+### Diagnosis
+
+On the DC, count the connections established to port 9389:
+
+```bash
+ss -Htn state established '( sport = :9389 )' | wc -l
+```
+
+### Fix
+
+Close the PowerShell sessions that are no longer used: their connections end with their process. Otherwise each idle connection is closed 5 minutes after its last request. `sudo systemctl restart samba-adws` ends every session at once.
 
 ---
 

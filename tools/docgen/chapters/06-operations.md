@@ -1000,7 +1000,11 @@ C'est le point de fragilité architecturale du service. Le serveur est un
 `ForkingTCPServer` : **chaque connexion TCP est un processus distinct**, et le
 singleton `_INSTANCE` n'est donc partagé par aucun autre fork. Un `Pull` qui
 arriverait sur une autre connexion que son `Enumerate` recevrait la faute
-`Invalid or expired enumeration context`.
+`Invalid or expired enumeration context`. Pour la même raison, un contexte ne
+survit pas à sa connexion : une session restée muette plus de 300 secondes
+(`ServerConfig.timeout`, posé en `classes/server/connection.py:69`) est fermée
+par le serveur, et le processus fils sort avec ses contextes, bien avant la TTL
+d'une heure. Jusqu'à samba-adws 1.0.3, ce délai était de 10 secondes.
 
 Ce qui sauve le montage, c'est que le client Windows **réutilise la même
 connexion `net.tcp`** pour toute la séquence `Enumerate`/`Pull`/`Release` : la

@@ -24,7 +24,7 @@ Trois régimes se succèdent sur la même connexion TCP 9389.
 | Messages applicatifs | WCF binaire scellé Kerberos | Non, ciphertext |
 
 La bascule est nette : `ProtocolHandler.handle_security` remplace le
-`SocketStream` par un `GENSECStream` (`classes/server/protocol.py:96`) ; toute
+`SocketStream` par un `GENSECStream` (`classes/server/protocol.py:111`) ; toute
 écriture passe dès lors par `wrap` (`src/nettcp/stream/gssapi.py:150`) et
 toute lecture par `unwrap` (`:160`). Le contexte est établi par
 `samba.gensec`, mécanisme `spnego` (`:118`), avec les identifiants du compte
@@ -380,37 +380,55 @@ Valeurs relevées : requête `Get` RootDSE 486 octets, réponse 6833 octets
 |---|---|---|---|---|
 | 1 C→S | TCP | — | connexion sur 9389 | `classes/server/server.py:25` |
 | 2 S | serveur | — | fork du process enfant | `classes/server/server.py:25` |
-| 3 S | serveur | — | `settimeout(10)` | `classes/server/connection.py:39` |
-| 4 C→S | NMF | `0x00` | Version 1.0 | `classes/server/protocol.py:41` |
-| 5 C→S | NMF | `0x01` | Mode duplex | `classes/server/protocol.py:43` |
-| 6 C→S | NMF | `0x02` | Via `.../Windows/Resource` | `classes/server/protocol.py:45` |
-| 7 C→S | NMF | `0x03` | Encoding `BINARY_DICT` | `classes/server/protocol.py:47` |
-| 8 C→S | NMF | `0x09` | `application/negotiate` | `classes/server/protocol.py:49` |
-| 9 S→C | NMF | `0x0A` | UpgradeResponse | `classes/server/protocol.py:92` |
+| 3 S | serveur | — | `settimeout(10)`, `HANDSHAKE_TIMEOUT` | `classes/server/connection.py:33` |
+| 4 C→S | NMF | `0x00` | Version 1.0 | `classes/server/protocol.py:45` |
+| 5 C→S | NMF | `0x01` | Mode duplex | `classes/server/protocol.py:47` |
+| 6 C→S | NMF | `0x02` | Via `.../Windows/Resource` | `classes/server/protocol.py:49` |
+| 7 C→S | NMF | `0x03` | Encoding `BINARY_DICT` | `classes/server/protocol.py:51` |
+| 8 C→S | NMF | `0x09` | `application/negotiate` | `classes/server/protocol.py:53` |
+| 9 S→C | NMF | `0x0A` | UpgradeResponse | `classes/server/protocol.py:107` |
 | 10 C→S | NNS | `0x16` | token SPNEGO/AP-REQ | `src/nettcp/stream/negotiate.py:64` |
 | 11 S→C | NNS | `0x16`/`0x14` | tokens serveur, puis Done | `src/nettcp/stream/gssapi.py:123` |
-| 12 C→S | NMF | `0x0C` | PreambleEnd (scellé) | `classes/server/protocol.py:133` |
-| 13 S→C | NMF | `0x0B` | PreambleAck | `classes/server/protocol.py:137` |
-| 14 C→S | NMF | `0x06` | Get RootDSE, 486 o | `classes/server/protocol.py:140` |
+| 11 bis S | serveur | — | `settimeout(300)`, `ServerConfig.timeout` | `classes/server/connection.py:69` |
+| 12 C→S | NMF | `0x0C` | PreambleEnd (scellé) | `classes/server/protocol.py:152` |
+| 13 S→C | NMF | `0x0B` | PreambleAck | `classes/server/protocol.py:156` |
+| 14 C→S | NMF | `0x06` | Get RootDSE, 486 o | `classes/server/protocol.py:159` |
 | 15 S | WCF | — | dictionnaire + records → XML | `src/nettcp/nmf.py:363` |
 | 16 S | SOAP | — | `RequestContext.from_xml` | `classes/parsing/context.py:38` |
 | 17 S | routage | — | action → `GetHandler` | `classes/handlers/handler_registry.py:15` |
 | 18 S | LDB | — | `search(base="", SCOPE_BASE)` | `classes/handlers/get.py:122` |
-| 19 S→C | NMF | `0x06` | GetResponse RootDSE, 6833 o | `classes/server/protocol.py:153` |
-| 20 S | serveur | — | `settimeout(2)` | `classes/server/protocol.py:164` |
-| 21 C→S | NMF | `0x06` | Get sur le DN cible | `classes/server/protocol.py:140` |
+| 19 S→C | NMF | `0x06` | GetResponse RootDSE, 6833 o | `classes/server/protocol.py:172` |
+| 20 S | serveur | — | `settimeout(2)` tenté, sans effet | `classes/server/protocol.py:181-185` |
+| 21 C→S | NMF | `0x06` | Get sur le DN cible | `classes/server/protocol.py:159` |
 | 22 S | LDB | — | `search(base=dn, SCOPE_BASE)` | `classes/handlers/get.py:228` |
 | 23 S | rendu | — | `whole_object` ou projection IMDA | `classes/handlers/get.py:273-277` |
-| 24 S→C | NMF | `0x06` | GetResponse objet | `classes/server/protocol.py:153` |
-| 25 C→S | NMF | `0x07` | EndRecord | `classes/server/protocol.py:170` |
+| 24 S→C | NMF | `0x06` | GetResponse objet | `classes/server/protocol.py:172` |
+| 25 C→S | NMF | `0x07` | EndRecord | `classes/server/protocol.py:189` |
 
-L'étape 20 est une singularité de cette implémentation : après la première
-réponse, le délai d'attente de la socket tombe de 10 à **2 secondes**
-(`classes/server/connection.py:39` puis `classes/server/protocol.py:162-166`).
-Passé ce délai sans nouveau message, le serveur émet un `EndRecord` et ferme
-(`:119-125`) — comportement visible dans `adws.log` à 10:03:43,233. D'où les
-connexions très courtes, souvent une par cmdlet : le client rouvre un canal
-neuf plutôt que d'en réutiliser un fermé.
+L'étape 20 est une singularité de cette implémentation : après chaque réponse,
+le code tente d'abaisser le délai d'attente de la socket à **2 secondes**
+(`classes/server/protocol.py:181-185`), mais `self.stream` est alors un
+`GENSECStream`, qui n'a pas d'attribut `_socket` : l'`AttributeError` est avalée
+et le délai reste inchangé. Les délais effectifs sont les deux posés par
+`classes/server/connection.py` : 10 secondes tant que le client n'est pas
+authentifié (`HANDSHAKE_TIMEOUT`, `:19`, étape 3), puis `ServerConfig.timeout`,
+300 secondes, dès que la session existe (`:69`, `classes/server/config.py:20`,
+étape 11 bis) — le silence toléré entre deux cmdlets. `SocketStream.read` lit
+par `self._socket.recv` (`src/nettcp/stream/socket.py:25` et `:28`) sans
+changer le mode de la socket : le délai s'applique à chaque lecture. Passé ce
+délai sans nouveau message, le serveur émet un `EndRecord` et ferme
+(`classes/server/protocol.py:132-142`, envoi en `:138`) — comportement visible
+dans `adws.log` à 10:03:43,233 ; le process fils sort, et avec lui ses
+contextes d'énumération. WCF sépare de même les deux délais :
+`channelInitializationTimeout` (30 secondes) borne le handshake (ici, seules
+les lectures sont bornées, une à une), le
+`receiveTimeout` de `NetTcpBinding` (10 minutes par défaut) l'inactivité d'une
+session. Jusqu'à samba-adws 1.0.3, les 10 secondes valaient pour toute la
+connexion : un client PowerShell resté muet plus de 10 secondes entre deux
+cmdlets voyait sa requête suivante refusée (`Broken pipe` côté client, ou
+session close), et une recherche lue lentement perdait son contexte
+d'énumération — observé sur le DC de laboratoire avec samba-adws 1.0.3 et le
+module PowerShell SambaAD.
 
 ## La requête SOAP
 
@@ -656,13 +674,13 @@ Trois actions WS-Enumeration, sur la même connexion TCP.
 | Étape | Couche | Record NMF | Contenu | Code |
 |---|---|---|---|---|
 | 1–13 | — | — | identiques au scénario 1 | — |
-| 14 C→S | NMF | `0x06` | `Enumerate` + LdapQuery, 1338 o | `classes/server/protocol.py:140` |
+| 14 C→S | NMF | `0x06` | `Enumerate` + LdapQuery, 1338 o | `classes/server/protocol.py:159` |
 | 15 S | SOAP | — | extraction BaseObject/Filter/Scope | `classes/parsing/context.py:92-122` |
 | 16 S | filtre | — | normalisation du filtre LDAP | `classes/handlers/enumerate.py:93-98` |
 | 17 S | LDB | — | `search` **complet**, non paginé | `classes/handlers/enumerate.py:48-54` |
 | 18 S | cache | — | création du contexte UUID, TTL 3600 s | `classes/handlers/enumerate.py:61-68` |
 | 19 S→C | NMF | `0x06` | `EnumerateResponse`, 317 o | `classes/handlers/enumerate.py:106` |
-| 20 C→S | NMF | `0x06` | `Pull` n°1 + MaxElements, 555 o | `classes/server/protocol.py:140` |
+| 20 C→S | NMF | `0x06` | `Pull` n°1 + MaxElements, 555 o | `classes/server/protocol.py:159` |
 | 21 S | cache | — | `get_next_batch(max)` | `classes/enumeration/enumeration_context.py:26` |
 | 22 S | rendu | — | `whole_object` par item | `classes/handlers/pull.py:49-56` |
 | 23 S→C | NMF | `0x06` | `PullResponse`, 1169 o | `classes/handlers/pull.py:75` |
@@ -670,7 +688,7 @@ Trois actions WS-Enumeration, sur la même connexion TCP.
 | 25 S→C | NMF | `0x06` | `PullResponse` … `EndOfSequence` | `classes/handlers/pull.py:85-91` |
 | 26 C→S | NMF | `0x06` | `Release` | `classes/handlers/release.py:16` |
 | 27 S→C | NMF | `0x06` | `ReleaseResponse`, corps vide | `classes/handlers/release.py:42` |
-| 28 C→S | NMF | `0x07` | EndRecord | `classes/server/protocol.py:170` |
+| 28 C→S | NMF | `0x07` | EndRecord | `classes/server/protocol.py:189` |
 
 Les tailles 1338 / 317 / 555 / 1169 octets sont relevées dans `adws.log`
 (session du 3 juin 2026, 09:46:12), pour une recherche filtrée sur
@@ -901,7 +919,12 @@ même connexion**. Trois propriétés en découlent, toutes vérifiables.
  le contexte et reçoit `Invalid or expired enumeration context`
  (`classes/handlers/pull.py:28-31`). Le fonctionnement repose entièrement sur
  le fait que le client réutilise la même connexion TCP pour tout le cycle
- Enumerate/Pull/Release.
+ Enumerate/Pull/Release, et sur le fait que cette connexion reste ouverte : une
+ session muette plus de 300 secondes (`ServerConfig.timeout`, posé en
+ `classes/server/connection.py:69`) est close par le serveur, et le process
+ fils sort avec ses contextes, quel que soit leur TTL d'une heure. Jusqu'à
+ samba-adws 1.0.3, ce délai était de 10 secondes : une recherche lue lentement
+ perdait son contexte.
 - **La taille de lot par défaut diffère de la référence.** En l'absence de
  `MaxElements`, cette implémentation prend **100**
  (`classes/handlers/pull.py:20`), alors que le service Microsoft utilise
@@ -960,7 +983,7 @@ Set-ADAccountPassword adwsTest-User -Reset -NewPassword $resetPw `
 | Étape | Couche | Record NMF | Contenu | Code |
 |---|---|---|---|---|
 | 1–13 | — | — | préambule + GSSAPI | — |
-| 14 C→S | NMF | `0x06` | `transfer/Create` + `da:AddRequest` | `classes/server/protocol.py:140` |
+| 14 C→S | NMF | `0x06` | `transfer/Create` + `da:AddRequest` | `classes/server/protocol.py:159` |
 | 15 S | routage | — | `Create` → `CRUDHandler` | `src/handlers/handler_routing.py:39` |
 | 16 S | CRUD | — | suffixe `/create` → `CreateHandler` | `classes/handlers/crud.py:20-21` |
 | 17 S | parsing | — | `da:AttributeTypeAndValue` | `classes/parsing/attribute_parser.py:12-25` |
@@ -972,7 +995,7 @@ Set-ADAccountPassword adwsTest-User -Reset -NewPassword $resetPw `
 | 23 C→S | NMF | `0x06` | `SetPassword` (custom action) | `src/handlers/handler_routing.py:61` |
 | 24 S | LDB | — | `unicodePwd` en UTF-16LE guillemeté | `classes/handlers/set_password.py:39-43` |
 | 25 S→C | NMF | `0x06` | `SetPasswordResponse` vide | `classes/handlers/set_password.py:23-24` |
-| 26 C→S | NMF | `0x07` | EndRecord | `classes/server/protocol.py:170` |
+| 26 C→S | NMF | `0x07` | EndRecord | `classes/server/protocol.py:189` |
 
 Ce séquencement est attesté dans `adws.log`, réparti sur deux sessions dont
 voici les tailles réelles.
@@ -1238,7 +1261,7 @@ DC=samdom,DC=example,DC=com, entry does not exist!')
 
 | Étape | Couche | Record NMF | Contenu | Code |
 |---|---|---|---|---|
-| 1 C→S | NMF | `0x06` | `transfer/Delete`, 607 o | `classes/server/protocol.py:140` |
+| 1 C→S | NMF | `0x06` | `transfer/Delete`, 607 o | `classes/server/protocol.py:159` |
 | 2 S | WCF | — | payload → XML | `src/nettcp/nmf.py:363` |
 | 3 S | SOAP | — | contexte : action + msgid + DN | `classes/parsing/context.py:38` |
 | 4 S | routage | — | `Delete` → `TransferHandler` | `src/handlers/handler_routing.py:38` |
@@ -1247,7 +1270,7 @@ DC=samdom,DC=example,DC=com, entry does not exist!')
 | 7 S | faute | — | `directory_error(msgid, msg, code)` | `classes/faults/faults.py:13-22` |
 | 8 S | SOAP | — | enveloppe + `RelatesTo` | `classes/soap/soap_envelope.py:46-59` |
 | 9 S | WCF | — | XML → records + `\x00` | `classes/handlers/dispatcher.py:45-50` |
-| 10 S→C | NMF | `0x06` | fault SOAP, 1224 o | `classes/server/protocol.py:153` |
+| 10 S→C | NMF | `0x06` | fault SOAP, 1224 o | `classes/server/protocol.py:172` |
 
 Le point saillant : la faute est produite **par le handler**, pas par le
 dispatcher. `DeleteHandler` intercepte lui-même l'exception ldb et retourne un
@@ -1451,7 +1474,7 @@ Windows, couche à suspecter, vérification, correction.
 | `STATUS_NO_SUCH_USER` (`0xC0000064`) côté serveur | Kerberos | `samba-tool spn list "$(hostname -s)$"` | `samba-tool spn add`, puis `klist purge` |
 | même erreur, SPN correct | horloge | `timedatectl` vs `w32tm /query /status` | resynchroniser (dérive > 5 min = échec) |
 | connexion fermée sans aucune trace serveur | réseau | `ss -tlnp` sur 9389, pare-feu | ouvrir 9389/tcp |
-| échange coupé après la 1re réponse | délai socket | `settimeout(2)` en `protocol.py:164` | augmenter le délai si le client tarde |
+| cmdlet en échec après une pause : `Broken pipe`, ou session close | délai d'inactivité | `[MESSAGES] ▶ Sending EndRecord to client` sans requête dans les 300 s précédentes | serveur 1.0.3 ou antérieur (10 s) : passer en 1.0.4 ; sinon relever `ServerConfig.timeout` (`classes/server/config.py:20`, sans variable d'environnement) |
 | gros objet tronqué / token non désencapsulé | cadrage | `_PLAINTEXT_CHUNK` vs `0xFC30` | ne pas relever `_PLAINTEXT_CHUNK` |
 
 ## Encodage NMF / WCF
@@ -1476,7 +1499,7 @@ Windows, couche à suspecter, vérification, correction.
 | `__str__ returned non-string (type NoneType)` | LDB | `str` sur un `MessageElement` | dérouler en `bytes` puis décoder |
 | `empty base DN at …/partition.c` | recherche | `<adlq:BaseObject>` vide | repli sur `naming_context` |
 | énumération silencieusement partielle | pagination | `WARNING` de troncature à 50000 | relever `MAX_RESULTS_PER_CONTEXT` |
-| `Invalid or expired enumeration context` | forking | Pull arrivé sur une autre connexion | conserver la connexion, ou persister le cache |
+| `Invalid or expired enumeration context` | forking | Pull arrivé sur une autre connexion, ou après plus de 300 s sans requête (10 s jusqu'en 1.0.3) | conserver la connexion, ou persister le cache ; serveur 1.0.3 ou antérieur : passer en 1.0.4 |
 | scope ignoré, recherche trop large | scope | valeur `<adlq:Scope>` hors `Base`/`OneLevel`/`Subtree` | comparer insensiblement à la casse |
 | `Insufficient access rights` | AD | reproduire en LDAP direct (`ldbedit`) | droit AD manquant, pas un bug ADWS |
 | `Failed to obtain remote address` | Samba | changement self-service de mot de passe | serveur 1.0.2 ou antérieur : passer en 1.0.3, ou utiliser `-Reset` |
@@ -1569,10 +1592,10 @@ Les préfixes entre crochets sont le vrai index de lecture.
 | Préfixe | Émetteur | Signification |
 |---|---|---|
 | `[LDB]` | `server.py:34-57` | vérification des backends au démarrage |
-| `[CONNECTION]` | `connection.py:31-70` | ouverture/fermeture, IP:port du client |
-| `[PREAMBLE]` | `protocol.py:33-63` | un record reçu par ligne |
-| `[SECURITY]` | `protocol.py:71-104` | upgrade + négociation GSSAPI |
-| `[MESSAGES]` | `protocol.py:109-177` | numéro et taille de chaque message |
+| `[CONNECTION]` | `connection.py:29-79` | ouverture/fermeture, IP:port du client |
+| `[PREAMBLE]` | `protocol.py:37-67` | un record reçu par ligne |
+| `[SECURITY]` | `protocol.py:77-121` | upgrade + négociation GSSAPI |
+| `[MESSAGES]` | `protocol.py:126-196` | numéro et taille de chaque message |
 | `[DISPATCH]` | `dispatcher.py:21-42` | action, MessageID, handler résolu |
 | `[<Handler>]` | `base.py:35-37` | cible traitée (`Root DSE` si absente) |
 | `[DB]` | `samba_db.py:27` | ouverture paresseuse de `SamDB` |
@@ -1632,10 +1655,10 @@ Trois flux ne passent pas par `adws`, ce qui explique des « logs manquants ».
  (encodage record par record, hexdumps) restent donc muets tant qu'on ne relève
  pas explicitement le niveau racine.
 - **Les hexdumps de socket.** `SocketStream` sait tracer les octets lus et écrits
- (`src/nettcp/stream/socket.py:41-49`) mais uniquement si la bibliothèque
+ (`src/nettcp/stream/socket.py:34-42`) mais uniquement si la bibliothèque
  optionnelle `helperlib` est installée **et** le logger en `DEBUG`. Sans elle,
  `print_hexdump` vaut `False` et la trace est silencieusement désactivée
- (`:10-14`).
+ (`:11-15`).
 
 ## Passer en mode verbeux
 
@@ -1646,8 +1669,8 @@ sudo journalctl -u samba-adws -f
 ```
 
 En `DEBUG`, on gagne les lignes `[SEND] <RecordName> (N bytes)`
-(`classes/server/protocol.py:187`), les `[MESSAGES]` de `Connection timeout`
-(`:117`), la trace du `PreambleEndRecord` reçu (`:134`) et les
+(`classes/server/protocol.py:208`), les `[MESSAGES]` de `Connection timeout`
+(`:134`), la trace du `PreambleEndRecord` reçu (`:153-155`) et les
 `Failed to search DN …` de la boucle de résolution du Get
 (`classes/handlers/get.py:240`).
 
@@ -1663,8 +1686,8 @@ Trois manques documentés, tous confirmés dans le code :
  (`classes/server/config.py:34`) ne contient ni `%(process)d` ni identifiant de
  connexion. Comme le serveur est un `ForkingTCPServer`, les lignes de
  connexions concurrentes s'entrelacent dans le même fichier sans moyen de les
- démêler. Sur un DC réel où PowerShell ouvre une connexion par cmdlet, c'est la
- gêne principale. Ajouter `%(process)d` au format est un correctif d'une ligne.
+ démêler. Sur un DC réel où plusieurs sessions PowerShell restent connectées en
+ même temps, c'est la gêne principale. Ajouter `%(process)d` au format est un correctif d'une ligne.
 - **Pas de rotation côté journald.** Le `RotatingFileHandler` gère 10 Mo × 5
  (`classes/server/config.py:31-33`), mais la sortie console est dupliquée
  intégralement dans le journal systemd, sans plafond propre.

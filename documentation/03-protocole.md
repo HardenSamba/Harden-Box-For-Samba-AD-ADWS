@@ -238,7 +238,7 @@ client → Release {EnumerationContext=UUID}             ─► server
 server ◄ ReleaseResponse
 ```
 
-The enumeration context is stored in `src/enumeration/enumeration.py` (in memory, keyed by UUID). Since the server runs in forking mode, **each process keeps its own cache**: session stickiness on the Windows side means that every Pull for the same Enumerate lands on the same process (the TCP connection is reused).
+The enumeration context is stored in `src/enumeration/enumeration.py` (in memory, keyed by UUID). Since the server runs in forking mode, **each process keeps its own cache**: session stickiness on the Windows side means that every Pull for the same Enumerate lands on the same process (the TCP connection is reused). A context therefore lasts at most as long as its connection, which the server closes after 5 minutes without a request (see [Why `ForkingTCPServer`?](01-architecture.md#why-forkingtcpserver)); a Pull that comes later, on a new connection, gets `Invalid or expired enumeration context`.
 
 `Renew` lets the client extend the expiry; `GetStatus` lets it check the state.
 
