@@ -1035,7 +1035,7 @@ endroit est le durcissement le plus rentable de toute la couche.
   b"\x00" + encoded                     classes/handlers/dispatcher.py:49
         |  (prefixe MS-NBFSE vide)
         v
-  SizedEnvelopedMessageRecord           classes/server/protocol.py:153
+  SizedEnvelopedMessageRecord           classes/server/protocol.py:172
 ```
 
 ## Le rôle de `html_parser.py`
