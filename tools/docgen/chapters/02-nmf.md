@@ -46,7 +46,7 @@ toujours l'initiateur ; le serveur souverain n'émet jamais de `VersionRecord`,
 de `ModeRecord`, de `ViaRecord` ni de `KnownEncodingRecord`.
 
 Dans ce projet, le vocabulaire du code reflète cette asymétrie : la classe
-serveur `ProtocolHandler` (`classes/server/protocol.py:23`) ne sait que *lire*
+serveur `ProtocolHandler` (`classes/server/protocol.py:18`) ne sait que *lire*
 les records de propriété, tandis que la classe cliente `NMFStream`
 (`src/nettcp/stream/nmf.py:11`), utilisée uniquement par l'outillage de debug,
 sait les *produire*.
@@ -85,7 +85,7 @@ Dans l'implémentation, l'énumération `Mode` est déclarée en
 `src/nettcp/nmf.py:213-217` avec les quatre valeurs. Le client de debug fixe
 `ModeRecord(Mode=2)` en dur (`src/nettcp/stream/nmf.py:22`). Côté serveur,
 `ProtocolHandler.handle_preamble` journalise la réception du `ModeRecord`
-(`classes/server/protocol.py:47-48`) mais **ne vérifie pas** la valeur : une
+(`classes/server/preamble_phase.py:27-29`) mais **ne vérifie pas** la valeur : une
 session annoncée Simplex ou Singleton-Sized serait traitée comme du Duplex.
 
 ## Position dans l'empilement, avant et après l'*upgrade*
@@ -115,9 +115,9 @@ AVANT l'upgrade                      APRÈS l'upgrade
 
 Cette lecture est directement vérifiable dans le code : après
 `handle_security`, `self.stream` est remplacé par un `GENSECStream`
-(`classes/server/protocol.py:111`), et c'est ce flux déchiffrant qui est passé à
+(`classes/server/security_phase.py:37`), et c'est ce flux déchiffrant qui est passé à
 `nmf.Record.parse_stream` dans la boucle de messages
-(`classes/server/protocol.py:131`). L'octet de type de record lui-même est donc
+(`classes/server/message_phase.py:31`). L'octet de type de record lui-même est donc
 lu à travers `GENSECStream.read(1)`, c'est-à-dire après désencapsulation.
 
 Le schéma d'empilement de `documentation/03-protocole.md:8-21` place GSSAPI
@@ -359,7 +359,7 @@ lui, annonce `<ca:Server>1.0.0</ca:Server>` et ne reprend `1.1` que dans
 observé dans ce dépôt.
 
 Le serveur souverain n'inspecte ni `MajorVersion` ni `MinorVersion`
-(`classes/server/protocol.py:45-46` se contente d'un message de journal) et
+(`classes/server/preamble_phase.py:27-29` se contente d'un message de journal) et
 n'émet donc jamais le fault `UnsupportedVersion`.
 
 ## KnownEncodingRecord : la table complète
@@ -383,7 +383,7 @@ déclare **que** les valeurs 3 à 8 ; les trois encodages SOAP 1.1 sont absents.
 Comme le champ est décodé par `as_enum('B', KnownEncoding)`
 (`src/nettcp/nmf.py:179-196`), une valeur hors énumération lève un `ValueError`
 lors de la construction du membre, exception qui remonte jusqu'au
-`except Exception` de `handle_preamble` (`classes/server/protocol.py:71`) et
+`except Exception` de `handle_preamble` (`classes/server/phase_guard.py:16`) et
 provoque la fermeture de la connexion sans réponse. Autrement dit, **ce serveur
 rejette de fait tout encodage SOAP 1.1**, ce qui est cohérent avec ADWS mais
 n'est pas une validation explicite : c'est un effet de bord du typage.
@@ -398,7 +398,7 @@ dispatcher préfixe systématiquement ses réponses d'un octet `0x00` correspond
 pas avec l'encodage `0x07`.
 
 > Le serveur **ne vérifie pas** la valeur reçue : `handle_preamble` se contente
-> de journaliser (`classes/server/protocol.py:51-52`). Un client qui
+> de journaliser (`classes/server/preamble_phase.py:27-29`). Un client qui
 > annoncerait `0x03` (SOAP 1.2 texte) serait accepté au préambule, puis
 > échouerait au premier message quand le décodeur binaire tenterait de lire une
 > table de dictionnaire dans du XML textuel. Le fault normatif
@@ -446,13 +446,13 @@ ressemble donc à
 > pu être corroborés ici, et ils ne sont volontairement pas repris.
 
 > **État de cette implémentation :** la classe `FaultRecord`
-> (`src/nettcp/nmf.py:405-410`) sait *décoder* un fault entrant, mais aucun
-> point du dépôt ne l'instancie. Une recherche exhaustive sur `FaultRecord` dans
-> les sources Python ne remonte que sa déclaration (`src/nettcp/nmf.py:405`).
-> **Aucune des chaînes ci-dessus n'est connue, produite ni consommée par le
-> serveur souverain.** Elles sont documentées ici parce qu'elles peuvent
-> apparaître dans une capture `tcpdump` en provenance d'un ADWS Microsoft, et
-> parce qu'elles constituent la feuille de route naturelle du durcissement de la
+> (`src/nettcp/nmf.py:405-410`) sert dans les deux sens, mais le serveur ne
+> l'instancie qu'à un seul endroit, pour refuser un *upgrade* non supporté
+> (`classes/server/upgrade_check.py:45-47`). **`UpgradeInvalid` est la seule des
+> chaînes ci-dessus que le serveur souverain produise ; il n'en consomme
+> aucune.** Les autres sont documentées ici parce qu'elles peuvent apparaître
+> dans une capture `tcpdump` en provenance d'un ADWS Microsoft, et parce
+> qu'elles constituent la feuille de route naturelle du durcissement de la
 > couche de cadrage.
 
 # Le préambule : séquence, ordre et validation
@@ -556,7 +556,7 @@ comme adresse de gestionnaire d'abonnement
 
 **Ce que le serveur souverain fait du Via : rien.** Le record est lu, son champ
 `Via` est peuplé, et `handle_preamble` se contente de journaliser
-« ViaRecord received from client » (`classes/server/protocol.py:49-50`). Aucune
+« ViaRecord received from client » (`classes/server/preamble_phase.py:27-29`). Aucune
 comparaison de nom d'hôte, aucune validation de chemin, aucun routage. Une
 recherche sur `ViaRecord` dans les sources ne remonte que la déclaration de la
 classe et le constructeur du client de debug.
@@ -591,21 +591,25 @@ délègue entièrement.
 
 Le déclenchement est donc purement conventionnel : c'est la présence du record
 `0x09` avant `PreambleEndRecord` qui bascule la connexion. Côté serveur
-souverain, la mécanique est en trois temps
-(`classes/server/protocol.py:84-98`) :
+souverain, la mécanique est en quatre temps
+(`classes/server/security_phase.py:25-41`) :
 
 - **1.** Vérifier que le code du record vaut bien `0x09`, sinon échouer.
-- **2.** Répondre un `UpgradeResponseRecord` nu (`0x0A`).
-- **3.** Remplacer le flux par un `GENSECStream` et lancer
+- **2.** Vérifier que la chaîne demandée est exactement `application/negotiate`,
+ sinon refuser.
+- **3.** Répondre un `UpgradeResponseRecord` nu (`0x0A`).
+- **4.** Remplacer le flux par un `GENSECStream` et lancer
  `negotiate_server`.
 
-> **Le contenu de la chaîne n'est jamais examiné.** Le test de
-> `classes/server/protocol.py:84` porte sur le code du record, pas sur
-> `obj.UpgradeProtocol`. Un client demandant `application/ssl-tls` recevrait un
-> `UpgradeResponseRecord` puis se verrait imposer une négociation SPNEGO, et
-> échouerait de façon opaque. Le fault normatif `UpgradeInvalid` n'est pas émis.
-> Ajouter un contrôle explicite sur la chaîne est un correctif d'une ligne qui
-> améliorerait nettement le diagnostic.
+> **Le contenu de la chaîne est comparé avant que rien ne soit accordé.**
+> `upgrade_check.is_supported` (`classes/server/upgrade_check.py:28-29`) exige
+> l'égalité exacte avec `application/negotiate`, sans normalisation de casse ni
+> d'espaces : le client .NET envoie la chaîne littérale et la compare de façon
+> ordinale. Un client demandant `application/ssl-tls` ne reçoit pas
+> d'`UpgradeResponseRecord` mais le `FaultRecord` normatif `UpgradeInvalid`
+> ([MC-NMF] 3.1.4.7, `classes/server/upgrade_check.py:45-47`), puis la connexion
+> est fermée ; une ligne `WARNING` nomme le pair et la valeur demandée, tronquée
+> à 64 caractères (`classes/server/security_phase.py:46-51`).
 
 ## Où se situent réellement PreambleEnd et PreambleAck
 
@@ -636,9 +640,9 @@ Ancrages : côté client de debug, `PreambleEndRecord.to_bytes` est écrit sur
 `self._inner` *après* que celui-ci a été remplacé par un `GSSAPIStream`
 (`src/nettcp/stream/nmf.py:37-42`). Côté serveur, le `0x0C` n'est pas traité en
 phase 1 mais dans la boucle de messages, sur le flux déchiffrant :
-`classes/server/protocol.py:152-157` intercepte le code `0x0c`, répond
+`classes/server/message_phase.py:52-55` intercepte le code `0x0c`, répond
 `PreambleAckRecord` puis boucle. La branche `0x0c` de `handle_preamble`
-(`classes/server/protocol.py:59-64`) n'est atteinte que par un client qui
+(`classes/server/preamble_phase.py:38-41`) n'est atteinte que par un client qui
 n'aurait pas demandé d'*upgrade* — cas qui échoue immédiatement après, puisque
 `handle_security` exige un record `0x09`.
 
@@ -647,22 +651,22 @@ n'aurait pas demandé d'*upgrade* — cas qui échoue immédiatement après, pui
 | Élément | Validé ? | Où |
 |---|---|---|
 | Code de record connu | oui, implicitement | `src/nettcp/nmf.py:288` (KeyError) |
-| Ordre des records | non | `classes/server/protocol.py:41-67` |
+| Ordre des records | non | `classes/server/preamble_phase.py:23-46` |
 | Présence du VersionRecord | non | idem |
-| Valeur de version 1.0 | non | `classes/server/protocol.py:45-46` |
+| Valeur de version 1.0 | non | `classes/server/preamble_phase.py:27-29` |
 | Valeur du mode | partiellement | `ValueError` si hors 1-4 |
-| Longueur / contenu du Via | non | `classes/server/protocol.py:49-50` |
+| Longueur / contenu du Via | non | `classes/server/preamble_phase.py:27-29` |
 | Valeur d'encodage | partiellement | `ValueError` si hors 3-8 |
-| Chaîne d'*upgrade* | non | `classes/server/protocol.py:84` |
-| Présence de l'*upgrade* | **oui** | `classes/server/protocol.py:90-92` |
+| Chaîne d'*upgrade* | **oui**, égalité exacte | `classes/server/upgrade_check.py:28-29` |
+| Présence de l'*upgrade* | **oui** | `classes/server/security_phase.py:28-30` |
 
 La dernière ligne est la propriété de sécurité essentielle : **il n'existe pas
 de chemin non authentifié**. Une connexion qui enverrait un préambule complet
 suivi de `PreambleEndRecord` sans `UpgradeRequestRecord` verrait
 `handle_preamble` émettre un `PreambleAckRecord`
-(`classes/server/protocol.py:61-62`) puis renvoyer `True` ; `handle_security`
+(`classes/server/preamble_phase.py:40-41`) puis renvoyer `True` ; `handle_security`
 lirait alors le record suivant, constaterait qu'il ne vaut pas `0x09` et
-renverrait `False` (`classes/server/protocol.py:90-92`).
+renverrait `False` (`classes/server/security_phase.py:28-30`).
 `ConnectionHandler.handle` interrompt le traitement
 (`classes/server/connection.py:70-72`) et la connexion est fermée. L'acquittement
 de préambule est donc bien émis en clair dans ce cas dégénéré, mais **aucun
@@ -692,9 +696,9 @@ pas noyer les journaux. La méthode `payload_to_xml`
 le dictionnaire in-band, parse les records NBFX et rend du XML texte.
 
 Côté émission, le serveur construit le record dans la boucle de messages
-(`classes/server/protocol.py:172-176`) à partir des octets rendus par le
+(`classes/server/message_phase.py:74`) à partir des octets rendus par le
 dispatcher, puis l'écrit via `send_record`
-(`classes/server/protocol.py:198-203`).
+(`classes/server/protocol.py:47-50`).
 
 ## Hexdump annoté d'un SizedEnvelopeRecord
 
@@ -887,17 +891,17 @@ Comportement du serveur souverain :
 
 | Événement | Réaction | Ancrage |
 |---|---|---|
-| `EndRecord` reçu | journalise, sort de la boucle, ferme | `classes/server/protocol.py:183-186` |
-| `socket.timeout` en lecture (300 s sans record) | émet un `EndRecord`, puis ferme | `classes/server/protocol.py:132-142` |
+| `EndRecord` reçu | journalise, sort de la boucle, ferme | `classes/server/message_phase.py:59-62` |
+| `socket.timeout` en lecture (300 s sans record) | émet un `EndRecord`, puis ferme | `classes/server/message_phase.py:32-35` |
 | `ConnectionResetError` | émet un `EndRecord`, puis ferme | même bloc `except`, ligne 132 |
 | `BrokenPipeError` | émet un `EndRecord` (échec avalé) | même bloc `except`, ligne 132 |
-| `EOFError` / `OSError` | ferme sans rien émettre | `classes/server/protocol.py:145-148` |
-| Code de record inattendu | journalise un avertissement, ferme | `classes/server/protocol.py:188-190` |
-| Exception quelconque | journalise la trace, ferme | `classes/server/protocol.py:194-196` |
+| `EOFError` / `OSError` | ferme sans rien émettre | `classes/server/message_phase.py:36-38` |
+| Code de record inattendu | journalise un avertissement, ferme | `classes/server/message_phase.py:63-64` |
+| Exception quelconque | journalise la trace, ferme | `classes/server/phase_guard.py:16-18` |
 
 Le cas `BrokenPipeError` mérite d'être lu littéralement : le code tente d'écrire
 un `EndRecord` sur un tube déjà rompu, et l'échec de cette écriture est absorbé
-par un `except Exception: pass` (`classes/server/protocol.py:140-141`). La
+par un `suppress(Exception)` (`classes/server/message_phase.py:43`). La
 tentative est donc systématiquement vaine, mais sans conséquence.
 
 Le serveur **n'accuse pas réception** d'un `EndRecord` client : il ne renvoie
@@ -922,8 +926,8 @@ Trois délais s'appliquent à la socket de la connexion, tous réglés par le
  de préambule, ou un octet, à moins de 10 secondes d'intervalle gardait son
  processus sans limite de durée. Une expiration à ce stade tombe dans le
  `except Exception` de `handle_preamble` ou de `handle_security`
- (`classes/server/protocol.py:71-73`, `:120-122`) : la connexion est fermée
- sans `EndRecord`.
+ (`classes/server/phase_guard.py:16-18`, commun aux trois phases) : la
+ connexion est fermée sans `EndRecord`.
 - **Une fois la session établie** par `identity.required(...)`
  (`classes/server/connection.py:73`), `_serve` lève l'échéance et pose
  `self.config.server.timeout` (`classes/server/connection.py:76`), soit
@@ -935,9 +939,9 @@ Ces délais sont effectivement appliqués : `SocketStream.read` appelle
 directement `self._socket.recv` (`src/nettcp/stream/socket.py:25` et `:28`),
 c'est-à-dire `DeadlineSocket.recv`, qui pose le délai avant chaque lecture, et
 ne repasse plus la socket en mode bloquant. Quand la lecture d'un record expire
-en phase 3, la branche `except socket_timeout` de
-`classes/server/protocol.py:132` émet un `EndRecord`
-(`classes/server/protocol.py:138`) et `handle_messages` rend la main ; la
+en phase 3, la branche `except socket.timeout` de
+`classes/server/message_phase.py:32` émet un `EndRecord`
+(`classes/server/message_phase.py:45`) et `handle_messages` rend la main ; la
 connexion se ferme et le processus fils se termine. Les contextes
 d'énumération, conservés dans une variable globale de ce processus
 (`src/enumeration/enumeration.py`), disparaissent avec lui.
@@ -976,7 +980,7 @@ suivante :
 - `struct.unpack('<I', b'')` lève une `struct.error`.
 
 `struct.error` n'est ni `OSError` ni `EOFError` : elle échappe donc au
-`except (EOFError, OSError)` de `classes/server/protocol.py:145` et tombe dans
+`except (EOFError, OSError)` de `classes/server/message_phase.py:36` et tombe dans
 le `except Exception` général de la ligne 200, produisant une trace d'erreur
 complète pour ce qui est une déconnexion normale. Le garde-fou prévu pour ce
 cas — `raise IOError('connection closed mid-message')`,
@@ -987,24 +991,27 @@ cosmétique — la connexion est de toute façon terminée — mais cela pollue 
 journal et complique le diagnostic décrit dans
 `documentation/06-depannage.md` section 2.
 
-## Erreurs de cadrage : fermeture sèche, jamais de fault
+## Erreurs de cadrage : fermeture sèche, un seul fault
 
-C'est la règle à retenir, et elle est sans exception dans l'implémentation
+C'est la règle à retenir, avec une seule exception dans l'implémentation
 actuelle :
 
 > **Toute erreur de cadrage entraîne la fermeture de la connexion sans aucune
-> réponse. Le serveur souverain n'émet jamais de `FaultRecord` (`0x08`).**
+> réponse. Le seul `FaultRecord` (`0x08`) émis est `UpgradeInvalid`, en réponse à
+> un *upgrade* autre que `application/negotiate`.**
 
-Le mécanisme est uniforme. Chacune des trois phases de `ProtocolHandler` est
-enveloppée dans un `try` / `except Exception` qui journalise et renvoie `False`
-(`classes/server/protocol.py:71-73`, `:120-122`, `:194-196`).
+Le mécanisme est uniforme. Chacune des trois phases de `ProtocolHandler` passe
+par `guarded` (`classes/server/phase_guard.py:11-18`), un `try` /
+`except Exception` qui journalise et renvoie `False`.
 `ConnectionHandler.handle` teste ces retours et sort du bloc `try` sans écrire
 sur le socket (`classes/server/connection.py:67-79`) ; `socketserver` ferme
-alors la socket. Les seules exceptions attrapées nommément au niveau connexion
-sont `BrokenPipeError`, `ConnectionResetError` et `EOFError`
-(`classes/server/connection.py:43-44`), traitées comme une déconnexion normale ;
-tout le reste tombe dans un `except Exception` qui journalise une trace
-(`classes/server/connection.py:45-46`).
+alors la socket. `MessageSizeExceeded`, une longueur annoncée au-delà du
+plafond, traverse `guarded` sans être interceptée et est journalisée au niveau
+connexion par une ligne `[LIMIT]` (`classes/server/connection.py:41-42`). Les
+autres exceptions attrapées nommément à ce niveau sont `BrokenPipeError`,
+`ConnectionResetError` et `EOFError` (`classes/server/connection.py:43-44`),
+traitées comme une déconnexion normale ; tout le reste tombe dans un
+`except Exception` qui journalise une trace (`classes/server/connection.py:45-46`).
 
 Les déclencheurs concrets, par ordre de probabilité :
 
@@ -1015,6 +1022,7 @@ Les déclencheurs concrets, par ordre de probabilité :
 | Mode hors 1-4 | `ValueError` | 1 |
 | Flux tronqué au milieu d'un record | `AssertionError` | 1 ou 3 |
 | Absence d'`UpgradeRequestRecord` | retour `False` explicite | 2 |
+| *Upgrade* autre que `application/negotiate` | `FaultRecord` `UpgradeInvalid`, puis `False` | 2 |
 | Échec Kerberos (SPN, horloge) | `samba.NTSTATUSError` | 2 |
 
 Le cas Kerberos est le seul dont une trace réelle soit conservée dans le dépôt :
@@ -1096,7 +1104,8 @@ chaque classe de record porte un `code` et une liste `fields` de couples
  l'outillage de rejeu de traces.
 - `Record.parse_stream(stream)` (`src/nettcp/nmf.py:281-299`) — décodage
  incrémental depuis un flux. **C'est le seul chemin utilisé par le serveur**
- (`classes/server/protocol.py:42`, `:86`, `:131`).
+ (`classes/server/preamble_phase.py:25`, `classes/server/security_phase.py:20`,
+ `classes/server/message_phase.py:31`).
 - `Record.to_bytes` (`src/nettcp/nmf.py:301-313`) — encodage, avec
  journalisation du champ fautif en cas d'échec.
 
@@ -1185,14 +1194,19 @@ et cinq fonctions maximum par fichier » de `CLAUDE.md` section 6.1. Le code
 (`classes/server/protocol.py`) est une classe unique totalisant cinq fonctions
 — `__init__` plus les quatre méthodes publiques `handle_preamble`,
 `handle_security`, `handle_messages` et `send_record` —, ce qui est exactement
-la limite.
+la limite. Chaque méthode de phase se borne donc à journaliser l'en-tête de la
+phase et à déléguer, par `guarded` (`classes/server/phase_guard.py`), à un
+module qui lui est propre : `preamble_phase.py`, `security_phase.py` et
+`message_phase.py`, chacun sous la limite de cinq fonctions.
 
 Toute évolution de la couche de cadrage doit donc arbitrer : corriger sur place
 dans le code vendoré (rapide, mais non vérifié par les linters) ou remonter la
-logique dans `classes/server/` (conforme, mais plus invasif). Pour les
-durcissements listés ci-dessous, la seconde voie est préférable : un contrôle de
-taille maximale et un contrôle de longueur de varint ont leur place dans
-`ProtocolHandler`, pas dans la bibliothèque d'origine.
+logique dans `classes/server/` (conforme, mais plus invasif). La seconde voie
+est préférable par défaut ; elle a des limites. Le contrôle de la chaîne
+d'*upgrade* vit dans `classes/server/upgrade_check.py`, mais le contrôle de
+longueur du varint et le plafond de taille des messages ont été placés dans le
+code vendoré, au décodage même (`src/nettcp/nmf.py:80-99`) : c'est le seul
+endroit où le refus précède la lecture des octets annoncés.
 
 ## Synthèse des écarts connus
 
@@ -1203,8 +1217,8 @@ taille maximale et un contrôle de longueur de varint ont leur place dans
 | Encodages SOAP 1.1 `0x00`-`0x02` | prévus | rejetés par `ValueError` |
 | Validation de l'encodage `0x08` | attendue | aucune |
 | Validation du Via | attendue | aucune, tous chemins acceptés |
-| Validation de la chaîne d'*upgrade* | attendue | aucune |
-| Émission de `FaultRecord` | *MAY* | jamais |
+| Validation de la chaîne d'*upgrade* | attendue | égalité exacte, `UpgradeInvalid` sinon |
+| Émission de `FaultRecord` | *MAY* | `UpgradeInvalid` seulement |
 | Borne du varint (5 octets) | normative | appliquée (`MAX_VARINT_BYTES`) |
 | Quota de taille de message | *MAY* (1 Mio chez Microsoft) | 1 Mio par défaut (`ADWS_MAX_MESSAGE_SIZE`) |
 | `UnsizedEnvelopeRecord` | prévu | classe présente, code cassé |
@@ -1253,11 +1267,12 @@ Par ordre décroissant de rapport bénéfice/coût :
  décodage du varint lui-même plutôt que dans `ProtocolHandler`, pour que le
  refus précède toute lecture.
 - **3.** Émettre un `FaultRecord` au lieu de fermer sèchement, au minimum pour
- `UnsupportedMode`, `ContentTypeInvalid`, `UpgradeInvalid` et
- `MaxMessageSizeExceededFault`. Gain immédiat sur la qualité des messages
- d'erreur côté PowerShell.
-- **4.** Valider explicitement mode, encodage et chaîne d'*upgrade*, plutôt que
- de s'en remettre aux exceptions de l'énumération.
+ `UnsupportedMode`, `ContentTypeInvalid` et `MaxMessageSizeExceededFault`, comme
+ c'est déjà fait pour `UpgradeInvalid`. Gain immédiat sur la qualité des
+ messages d'erreur côté PowerShell.
+- **4.** Valider explicitement mode et encodage, plutôt que de s'en remettre aux
+ exceptions de l'énumération, comme c'est déjà fait pour la chaîne
+ d'*upgrade*.
 - **5.** Supprimer la réduction du délai à 2 secondes que la boucle de messages
  tentait après chaque réponse : appliquée à la socket réelle, elle aurait
  ramené le délai d'inactivité de 300 à 2 secondes et coupé la session entre

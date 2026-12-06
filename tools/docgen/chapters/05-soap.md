@@ -1485,17 +1485,17 @@ point unique par lequel passe tout message applicatif. Sa séquence :
   [7] b"\x00" + encoded                     dispatcher.py:49
         │     préfixe = table de dictionnaire dynamique vide
         ▼
-  bytes rendus à ProtocolHandler.handle_messages (protocol.py:166)
+  bytes rendus à ProtocolHandler.handle_messages (message_phase.py:72)
 ```
 
 L'appelant est `ProtocolHandler.handle_messages`
-(`classes/server/protocol.py:124`), boucle de lecture de records NMF qui
+(`classes/server/protocol.py:42`), boucle de lecture de records NMF qui
 aiguille sur le champ `code` : `0x0c` (`PreambleEndRecord`) déclenche un
-`PreambleAckRecord` (`protocol.py:152-156`), `0x07` (`EndRecord`) ferme la
-conversation (`:183-186`), et `0x06` (`SizedEnvelopedMessageRecord`,
+`PreambleAckRecord` (`message_phase.py:52-54`), `0x07` (`EndRecord`) ferme la
+conversation (`:59-62`), et `0x06` (`SizedEnvelopedMessageRecord`,
 `src/nettcp/nmf.py:374-375`) est le seul code qui atteigne le dispatcher
-(`:159`, appel en `:166`). La réponse est réemballée dans un
-`SizedEnvelopedMessageRecord` (`:172-175`) puis écrite sur le
+(`message_phase.py:56`, appel en `:72`). La réponse est réemballée dans un
+`SizedEnvelopedMessageRecord` (`:74`) puis écrite sur le
 `GENSECStream`, donc scellée GSSAPI à l'écriture. Détail d'exploitation :
 le délai d'attente du message suivant est `ServerConfig.timeout`, 300 secondes
 par défaut (`ADWS_IDLE_TIMEOUT`), posé après l'authentification

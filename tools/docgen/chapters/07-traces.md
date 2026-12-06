@@ -24,7 +24,7 @@ Trois régimes se succèdent sur la même connexion TCP 9389.
 | Messages applicatifs | WCF binaire scellé Kerberos | Non, ciphertext |
 
 La bascule est nette : `ProtocolHandler.handle_security` remplace le
-`SocketStream` par un `GENSECStream` (`classes/server/protocol.py:111`) ; toute
+`SocketStream` par un `GENSECStream` (`classes/server/security_phase.py:37`) ; toute
 écriture passe dès lors par `wrap` (`src/nettcp/stream/gssapi.py:150`) et
 toute lecture par `unwrap` (`:160`). Le contexte est établi par
 `samba.gensec`, mécanisme `spnego` (`:118`), avec les identifiants du compte
@@ -388,29 +388,29 @@ Valeurs relevées : requête `Get` RootDSE 486 octets, réponse 6833 octets
 | 1 C→S | TCP | — | connexion sur 9389 | `classes/server/server.py:21` |
 | 2 S | serveur | — | fork du process enfant | `classes/server/server.py:21` |
 | 3 S | serveur | — | `DeadlineSocket` : 10 s par lecture, 30 s en tout | `classes/server/connection.py:63` |
-| 4 C→S | NMF | `0x00` | Version 1.0 | `classes/server/protocol.py:45` |
-| 5 C→S | NMF | `0x01` | Mode duplex | `classes/server/protocol.py:47` |
-| 6 C→S | NMF | `0x02` | Via `.../Windows/Resource` | `classes/server/protocol.py:49` |
-| 7 C→S | NMF | `0x03` | Encoding `BINARY_DICT` | `classes/server/protocol.py:51` |
-| 8 C→S | NMF | `0x09` | `application/negotiate` | `classes/server/protocol.py:53` |
-| 9 S→C | NMF | `0x0A` | UpgradeResponse | `classes/server/protocol.py:107` |
+| 4 C→S | NMF | `0x00` | Version 1.0 | `classes/server/preamble_phase.py:15` |
+| 5 C→S | NMF | `0x01` | Mode duplex | `classes/server/preamble_phase.py:16` |
+| 6 C→S | NMF | `0x02` | Via `.../Windows/Resource` | `classes/server/preamble_phase.py:17` |
+| 7 C→S | NMF | `0x03` | Encoding `BINARY_DICT` | `classes/server/preamble_phase.py:18` |
+| 8 C→S | NMF | `0x09` | `application/negotiate` | `classes/server/preamble_phase.py:35` |
+| 9 S→C | NMF | `0x0A` | UpgradeResponse | `classes/server/security_phase.py:35` |
 | 10 C→S | NNS | `0x16` | token SPNEGO/AP-REQ | `src/nettcp/stream/negotiate.py:64` |
 | 11 S→C | NNS | `0x16`/`0x14` | tokens serveur, puis Done | `src/nettcp/stream/gssapi.py:123` |
 | 11 bis S | serveur | — | échéance levée, `settimeout(300)`, `ServerConfig.timeout` | `classes/server/connection.py:76` |
-| 12 C→S | NMF | `0x0C` | PreambleEnd (scellé) | `classes/server/protocol.py:152` |
-| 13 S→C | NMF | `0x0B` | PreambleAck | `classes/server/protocol.py:156` |
-| 14 C→S | NMF | `0x06` | Get RootDSE, 486 o | `classes/server/protocol.py:159` |
+| 12 C→S | NMF | `0x0C` | PreambleEnd (scellé) | `classes/server/message_phase.py:52` |
+| 13 S→C | NMF | `0x0B` | PreambleAck | `classes/server/message_phase.py:54` |
+| 14 C→S | NMF | `0x06` | Get RootDSE, 486 o | `classes/server/message_phase.py:56` |
 | 15 S | WCF | — | dictionnaire + records → XML | `src/nettcp/nmf.py:389` |
 | 16 S | SOAP | — | `RequestContext.from_xml` | `classes/parsing/context.py:38` |
 | 17 S | routage | — | action → `GetHandler` | `classes/handlers/handler_registry.py:15` |
 | 18 S | LDB | — | `search(base="", SCOPE_BASE)` | `classes/handlers/get.py:122` |
-| 19 S→C | NMF | `0x06` | GetResponse RootDSE, 6833 o | `classes/server/protocol.py:172` |
+| 19 S→C | NMF | `0x06` | GetResponse RootDSE, 6833 o | `classes/server/message_phase.py:74` |
 | 20 S | serveur | — | attente du message suivant, au plus `ServerConfig.timeout` | `classes/server/deadline_socket.py:24-25` |
-| 21 C→S | NMF | `0x06` | Get sur le DN cible | `classes/server/protocol.py:159` |
+| 21 C→S | NMF | `0x06` | Get sur le DN cible | `classes/server/message_phase.py:56` |
 | 22 S | LDB | — | `search(base=dn, SCOPE_BASE)` | `classes/handlers/get.py:228` |
 | 23 S | rendu | — | `whole_object` ou projection IMDA | `classes/handlers/get.py:273-277` |
-| 24 S→C | NMF | `0x06` | GetResponse objet | `classes/server/protocol.py:172` |
-| 25 C→S | NMF | `0x07` | EndRecord | `classes/server/protocol.py:183` |
+| 24 S→C | NMF | `0x06` | GetResponse objet | `classes/server/message_phase.py:74` |
+| 25 C→S | NMF | `0x07` | EndRecord | `classes/server/message_phase.py:59` |
 
 À l'étape 20, le serveur attend le message suivant aussi longtemps que le
 permet le délai d'inactivité. Jusqu'à la version 1.0.4, le code tentait à cet
@@ -428,7 +428,7 @@ le silence toléré entre deux cmdlets. `SocketStream.read` lit par
 `DeadlineSocket`, qui pose le délai avant chaque lecture
 (`classes/server/deadline_socket.py:23-35`). Passé ce délai sans nouveau
 message, le serveur émet un `EndRecord` et ferme
-(`classes/server/protocol.py:132-142`, envoi en `:138`) — comportement visible
+(`classes/server/message_phase.py:32-35`, envoi en `:45`) — comportement visible
 dans `adws.log` à 10:03:43,233 ; le process fils sort, et avec lui ses
 contextes d'énumération. WCF sépare de même les deux délais :
 `channelInitializationTimeout` (30 secondes par défaut) borne le temps qu'a une
@@ -687,13 +687,13 @@ Trois actions WS-Enumeration, sur la même connexion TCP.
 | Étape | Couche | Record NMF | Contenu | Code |
 |---|---|---|---|---|
 | 1–13 | — | — | identiques au scénario 1 | — |
-| 14 C→S | NMF | `0x06` | `Enumerate` + LdapQuery, 1338 o | `classes/server/protocol.py:159` |
+| 14 C→S | NMF | `0x06` | `Enumerate` + LdapQuery, 1338 o | `classes/server/message_phase.py:56` |
 | 15 S | SOAP | — | extraction BaseObject/Filter/Scope | `classes/parsing/context.py:92-122` |
 | 16 S | filtre | — | normalisation du filtre LDAP | `classes/handlers/enumerate.py:93-98` |
 | 17 S | LDB | — | `search` **complet**, non paginé | `classes/handlers/enumerate.py:48-54` |
 | 18 S | cache | — | création du contexte UUID, TTL 3600 s | `classes/handlers/enumerate.py:61-68` |
 | 19 S→C | NMF | `0x06` | `EnumerateResponse`, 317 o | `classes/handlers/enumerate.py:106` |
-| 20 C→S | NMF | `0x06` | `Pull` n°1 + MaxElements, 555 o | `classes/server/protocol.py:159` |
+| 20 C→S | NMF | `0x06` | `Pull` n°1 + MaxElements, 555 o | `classes/server/message_phase.py:56` |
 | 21 S | cache | — | `get_next_batch(max)` | `classes/enumeration/enumeration_context.py:26` |
 | 22 S | rendu | — | `whole_object` par item | `classes/handlers/pull.py:49-56` |
 | 23 S→C | NMF | `0x06` | `PullResponse`, 1169 o | `classes/handlers/pull.py:75` |
@@ -701,7 +701,7 @@ Trois actions WS-Enumeration, sur la même connexion TCP.
 | 25 S→C | NMF | `0x06` | `PullResponse` … `EndOfSequence` | `classes/handlers/pull.py:85-91` |
 | 26 C→S | NMF | `0x06` | `Release` | `classes/handlers/release.py:16` |
 | 27 S→C | NMF | `0x06` | `ReleaseResponse`, corps vide | `classes/handlers/release.py:42` |
-| 28 C→S | NMF | `0x07` | EndRecord | `classes/server/protocol.py:183` |
+| 28 C→S | NMF | `0x07` | EndRecord | `classes/server/message_phase.py:59` |
 
 Les tailles 1338 / 317 / 555 / 1169 octets sont relevées dans `adws.log`
 (session du 3 juin 2026, 09:46:12), pour une recherche filtrée sur
@@ -996,7 +996,7 @@ Set-ADAccountPassword adwsTest-User -Reset -NewPassword $resetPw `
 | Étape | Couche | Record NMF | Contenu | Code |
 |---|---|---|---|---|
 | 1–13 | — | — | préambule + GSSAPI | — |
-| 14 C→S | NMF | `0x06` | `transfer/Create` + `da:AddRequest` | `classes/server/protocol.py:159` |
+| 14 C→S | NMF | `0x06` | `transfer/Create` + `da:AddRequest` | `classes/server/message_phase.py:56` |
 | 15 S | routage | — | `Create` → `CRUDHandler` | `src/handlers/handler_routing.py:39` |
 | 16 S | CRUD | — | suffixe `/create` → `CreateHandler` | `classes/handlers/crud.py:20-21` |
 | 17 S | parsing | — | `da:AttributeTypeAndValue` | `classes/parsing/attribute_parser.py:12-25` |
@@ -1008,7 +1008,7 @@ Set-ADAccountPassword adwsTest-User -Reset -NewPassword $resetPw `
 | 23 C→S | NMF | `0x06` | `SetPassword` (custom action) | `src/handlers/handler_routing.py:61` |
 | 24 S | LDB | — | `unicodePwd` en UTF-16LE guillemeté | `classes/handlers/set_password.py:39-43` |
 | 25 S→C | NMF | `0x06` | `SetPasswordResponse` vide | `classes/handlers/set_password.py:23-24` |
-| 26 C→S | NMF | `0x07` | EndRecord | `classes/server/protocol.py:183` |
+| 26 C→S | NMF | `0x07` | EndRecord | `classes/server/message_phase.py:59` |
 
 Ce séquencement est attesté dans `adws.log`, réparti sur deux sessions dont
 voici les tailles réelles.
@@ -1274,7 +1274,7 @@ DC=samdom,DC=example,DC=com, entry does not exist!')
 
 | Étape | Couche | Record NMF | Contenu | Code |
 |---|---|---|---|---|
-| 1 C→S | NMF | `0x06` | `transfer/Delete`, 607 o | `classes/server/protocol.py:159` |
+| 1 C→S | NMF | `0x06` | `transfer/Delete`, 607 o | `classes/server/message_phase.py:56` |
 | 2 S | WCF | — | payload → XML | `src/nettcp/nmf.py:389` |
 | 3 S | SOAP | — | contexte : action + msgid + DN | `classes/parsing/context.py:38` |
 | 4 S | routage | — | `Delete` → `TransferHandler` | `src/handlers/handler_routing.py:38` |
@@ -1283,7 +1283,7 @@ DC=samdom,DC=example,DC=com, entry does not exist!')
 | 7 S | faute | — | `directory_error(msgid, msg, code)` | `classes/faults/faults.py:13-22` |
 | 8 S | SOAP | — | enveloppe + `RelatesTo` | `classes/soap/soap_envelope.py:46-59` |
 | 9 S | WCF | — | XML → records + `\x00` | `classes/handlers/dispatcher.py:45-50` |
-| 10 S→C | NMF | `0x06` | fault SOAP, 1224 o | `classes/server/protocol.py:172` |
+| 10 S→C | NMF | `0x06` | fault SOAP, 1224 o | `classes/server/message_phase.py:74` |
 
 Le point saillant : la faute est produite **par le handler**, pas par le
 dispatcher. `DeleteHandler` intercepte lui-même l'exception ldb et retourne un
@@ -1614,9 +1614,9 @@ Les préfixes entre crochets sont le vrai index de lecture.
 |---|---|---|
 | `[LDB]` | `server.py:32-49` | vérification des backends au démarrage |
 | `[CONNECTION]` | `connection.py:36-86` | ouverture/fermeture, IP:port du client |
-| `[PREAMBLE]` | `protocol.py:37-67` | un record reçu par ligne |
-| `[SECURITY]` | `protocol.py:77-121` | upgrade + négociation GSSAPI |
-| `[MESSAGES]` | `protocol.py:126-190` | numéro et taille de chaque message |
+| `[PREAMBLE]` | `protocol.py:33`, `preamble_phase.py:29-45` | un record reçu par ligne |
+| `[SECURITY]` | `protocol.py:38`, `security_phase.py:29-49` | upgrade + négociation GSSAPI |
+| `[MESSAGES]` | `protocol.py:43`, `message_phase.py:33-76` | numéro et taille de chaque message |
 | `[DISPATCH]` | `dispatcher.py:21-42` | action, MessageID, handler résolu |
 | `[<Handler>]` | `base.py:35-37` | cible traitée (`Root DSE` si absente) |
 | `[DB]` | `samba_db.py:27` | ouverture paresseuse de `SamDB` |
@@ -1691,8 +1691,9 @@ sudo journalctl -u samba-adws -f
 ```
 
 En `DEBUG`, on gagne les lignes `[SEND] <RecordName> (N bytes)`
-(`classes/server/protocol.py:202`), les `[MESSAGES]` de `Connection timeout`
-(`:134`), la trace du `PreambleEndRecord` reçu (`:153-155`) et les
+(`classes/server/protocol.py:49`), les `[MESSAGES]` de `Connection timeout`
+(`classes/server/message_phase.py:33`), la trace du `PreambleEndRecord` reçu
+(`:53`) et les
 `Failed to search DN …` de la boucle de résolution du Get
 (`classes/handlers/get.py:240`).
 

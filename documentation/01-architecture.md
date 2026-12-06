@@ -110,7 +110,9 @@ See [04-handlers.md](04-handlers.md) for the complete list.
 | `deadline_socket.py` | The connection's read timeouts: per read and handshake deadline, then the idle timeout |
 | `config.py`, `server_config.py` | Settings read at start from the configuration file, validated there |
 | `identity.py` | The authenticated session, or a refusal. Never a fallback |
-| `protocol.py` | State machine for the NMF protocol phases |
+| `protocol.py` | State machine for the NMF protocol phases: each phase logs its header and hands over |
+| `preamble_phase.py`, `security_phase.py`, `message_phase.py` | One phase each: the preamble records, the upgrade check and the GSSAPI negotiation, the request loop |
+| `phase_guard.py` | Turns an error inside a phase into a refused connection, letting an over-limit length through to be logged as such |
 
 > **Important:** every request runs as the principal that authenticated it. `SambaDB` is opened with that session and with no other; there is no default and no fallback. The one place that hands a SYSTEM session to a caller is `classes/directory/maintenance.py`, and its callers are the DC diagnostic in `tools/` and the test fixtures — none of them a remote request. `tests/unit/test_system_session_is_local_only.py` holds that shape: it fails if any file under `classes/` or `src/` outside a declared allowlist so much as names `system_session`. That allowlist has two entries. The second is `classes/server/server.py`, whose start-up backend check calls `system_session()` directly to prove the Samba modules load; it discards the result, opens no directory, and runs once before the listener accepts anything. Running as the caller is not the same as full ACL enforcement: **writes** are evaluated against that principal by Samba's local `acl` module, but **reads are not attribute-filtered**, because `acl_read` runs in Samba's LDAP frontend and not on a directly opened local `SamDB`. See [#17](https://github.com/HardenSamba/Harden-Box-For-Samba-AD-ADWS/issues/17).
 
@@ -121,7 +123,7 @@ See [04-handlers.md](04-handlers.md) for the complete list.
 Example: `Get-ADUser Administrator`.
 
 1. **On the Windows side** — The `ActiveDirectory` module opens a `net.tcp` connection to `samba.local:9389`.
-2. **Preamble (Phase 1)** — `VersionRecord`, `ModeRecord`, `ViaRecord`, `KnownEncodingRecord`, `UpgradeRequestRecord` are sent in sequence. The server validates each record in `classes/server/protocol.py`.
+2. **Preamble (Phase 1)** — `VersionRecord`, `ModeRecord`, `ViaRecord`, `KnownEncodingRecord`, `UpgradeRequestRecord` are sent in sequence. The server reads them in `classes/server/preamble_phase.py`, which logs each one and checks only that it is a preamble record.
 3. **Security (Phase 2)** — The client switches to a TLS-like mode through GSSAPI. Several `update()` round trips take place until a Kerberos context is obtained. From that point on, every message is sealed (`wrap` / `unwrap`).
 4. **Identity** — `classes/server/identity.py` reads the authenticated session off the negotiated context (`GENSECStream.session_info()`, i.e. `gensec.Security.session_info()`), which is the only place the caller exists once the handshake is over: the stream carries bytes from then on, and no request repeats who sent it. A negotiation that produced no session ends the connection here. Nothing is dispatched without one.
 5. **SOAP message** — The client sends a WCF binary payload.
