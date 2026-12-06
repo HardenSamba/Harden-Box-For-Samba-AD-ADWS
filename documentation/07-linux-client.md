@@ -519,6 +519,10 @@ left parsing the reason text.
 and `.target` is the object the call named — including when the refusal happened
 before the wire, as it does for an empty identity.
 
+A page asked for on a search the server no longer holds arrives as
+`InvalidEnumerationContext`, the subcode of that fault. Up to samba-adws 1.0.4
+the fault had none, and it arrived as `SOAPFault`.
+
 ### Endpoints and what this server actually reads
 
 `Create` is addressed to `Windows/ResourceFactory` and `SetPassword` to

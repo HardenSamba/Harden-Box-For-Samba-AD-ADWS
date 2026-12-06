@@ -1,3 +1,33 @@
+samba-adws (1.0.5) unstable; urgency=medium
+
+  * Release an enumeration context with the Pull that returns its last
+    batch, as WS-Enumeration asks of the server, and make room in a full
+    registry by dropping the expired contexts first, then the live one
+    left unused the longest. A context read to its end stayed until a
+    Release that clients are told not to send, and a process holding 256
+    evicted the one created first, live or not. A pipeline such as
+    `Get-ADUser -Filter * | Set-ADUser ...` with the SambaAD module, which
+    resolves each object with its own search on the same connection,
+    stopped at about the 257th object with "Invalid or expired enumeration
+    context".
+  * Answer a Pull, Renew or GetStatus on a context the server does not
+    hold with the fault [MS-WSDS] specifies: subcode
+    wsen:InvalidEnumerationContext and the enumeration fault action. The
+    reason text is unchanged.
+  * Disconnect a client that has not authenticated within 30 seconds of
+    connecting, the default of WCF's ChannelInitializationTimeout. A peer
+    sending a byte every few seconds kept its process indefinitely, and
+    40 of them stopped the service accepting anyone.
+  * Make the idle timeout of an authenticated session and the number of
+    connections served at once settings of the configuration file,
+    ADWS_IDLE_TIMEOUT and ADWS_MAX_CONNECTIONS, with the defaults
+    unchanged (300 seconds, 40). These two, ADWS_PORT and
+    ADWS_MAX_MESSAGE_SIZE are checked at start: a value that is not a
+    whole number within its range stops the service with the variable
+    named.
+
+ -- HardenSamba <hardensamba@users.noreply.github.com>  Sun, 06 Dec 2026 17:20:00 +0100
+
 samba-adws (1.0.4) unstable; urgency=medium
 
   * Keep an authenticated session open while its client is silent for up to

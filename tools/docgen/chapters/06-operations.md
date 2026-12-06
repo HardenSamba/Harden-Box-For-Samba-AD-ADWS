@@ -886,9 +886,9 @@ client --> Enumerate  {Filter(LdapQuery), Selection}
 
 client --> Pull       {EnumerationContext, MaxElements}
        <-- PullResponse {Items[...], EnumerationContext | EndOfSequence}
-       (répété jusqu'à EndOfSequence)
+       (répété jusqu'à EndOfSequence, qui libère le contexte)
 
-client --> Release    {EnumerationContext}
+client --> Release    {EnumerationContext}   (seulement si le client s'arrête avant)
        <-- ReleaseResponse  (corps vide)
 ```
 
@@ -1132,17 +1132,54 @@ Trois détails d'enveloppe conditionnent l'acceptation par le client
 
 | Message | Handler | Corps de réponse | Faute si contexte inconnu |
 |---|---|---|---|
-| `Renew` | `classes/handlers/renew.py` | `Expires` + `EnumerationContext` | `s:Sender`, texte `Invalid or expired…` |
+| `Renew` | `classes/handlers/renew.py` | `Expires` + `EnumerationContext` | `s:Sender`, sous-code `wsen:InvalidEnumerationContext`, texte `Invalid or expired…` |
 | `GetStatus` | `classes/handlers/get_status.py` | `Expires` seul | idem |
-| `Release` | `classes/handlers/release.py` | `<s:Body />` vide | `ADWSException` → faute générique |
+| `Release` | `classes/handlers/release.py` | `<s:Body />` vide | aucune, `ReleaseResponse` normal ; `Invalid or expired…` si l'identifiant manque |
 
 `Renew` repousse l'expiration de 3600 s à partir de l'instant courant
 (`renew.py:19-21`) sans lire la durée demandée par le client. `GetStatus`
 renvoie l'expiration réelle stockée (`get_status.py:24`). Les deux emploient
 `FaultBuilder.invalid_enumeration_context`
-(`classes/faults/faults.py:43-48`). `Release` supprime l'entrée du dictionnaire
+(`classes/faults/faults.py:58-63`). `Release` supprime l'entrée du dictionnaire
 et répond même si le contexte n'existait plus
-(`release.py:27-34`, `enumeration_registry.py:51-56`).
+(`release.py:27-34`, `enumeration_registry.py:60-65`).
+
+## Fin de vie d'un contexte
+
+Le `Pull` qui rend le dernier lot répond `<wsen:EndOfSequence/>` et libère le
+contexte dans le même temps (`classes/handlers/pull.py:56-57`). C'est ce que
+prévoit WS-Enumeration § 3.2 : une fois `EndOfSequence` renvoyé, le contexte
+est invalide, un `Pull` ultérieur DEVRAIT recevoir la faute
+`wsen:InvalidEnumerationContext` et NE DOIT PAS recevoir de `PullResponse`, et le
+client NE DEVRAIT PAS envoyer de `Release`. Un `Pull` sur ce contexte reçoit
+donc la faute `wsen:InvalidEnumerationContext`, de texte
+`Invalid or expired enumeration context`. Un `Release` reçoit un
+`ReleaseResponse` normal : la spécification laisse le serveur ignorer un
+`Release` sur un contexte invalide, et [MS-WSDS] § 3.1.4.5 ne définit aucune
+faute de contexte invalide pour `Release`. Un `EnumerateResponse` ne termine
+jamais une séquence : en version `2004/09`, il ne porte que `wsen:Expires` et
+`wsen:EnumerationContext` (WS-Enumeration § 3.1).
+
+Un processus garde au plus `MAX_CONTEXTS` = 256 contextes
+(`enumeration_registry.py:15`). Avant d'en créer un, le registre retire tous les
+contextes expirés ; à la limite, il évince ensuite le contexte vivant resté le
+plus longtemps sans `Pull`, `Renew` ni `GetStatus`, avec un `WARNING`
+(`classes/enumeration/context_eviction.py:11-26`). Le dictionnaire est tenu dans
+l'ordre d'usage : `get_context` replace en fin le contexte qu'il rend
+(`enumeration_registry.py:49-57`). Le service Microsoft refuse au contraire
+l'`Enumerate` excédentaire par la faute `ad:EnumerationContextLimitExceeded`
+([MS-WSDS] § 3.1.4.1.3.1).
+
+Jusqu'à samba-adws 1.0.4, `Pull` gardait le contexte après `EndOfSequence` et
+l'éviction prenait le plus ancien. Un client qui résout chaque objet d'un
+pipeline par un `Enumerate` en portée `Base`, lu jusqu'au bout et jamais libéré,
+remplissait le processus qui servait aussi la recherche externe ; c'est le cas
+du module PowerShell SambaAD, qui garde une connexion par contrôleur. Au-delà de
+256 résolutions, le contexte de la recherche externe était évincé :
+`Get-ADUser -Filter * | Set-ADUser …` sur plus de 256 utilisateurs s'arrêtait
+vers le 257ᵉ sur `Invalid or expired enumeration context`. Déduit du code et
+reproduit par `tests/unit/test_enumeration_context_lifetime.py`, pas sur un
+contrôleur.
 
 ## Le filtre LDAP : ce qui est réellement parsé
 
@@ -1547,22 +1584,25 @@ Trois familles de fautes coexistent :
 
 | Générateur | Fichier | `<s:Code><s:Value>` | Forme du `Detail` |
 |---|---|---|---|
-| `directory_error` | `classes/faults/faults.py:13-22` | `s:Receiver` | `<da:Fault>` + `ShortError`/`LongError` |
-| `access_denied` | `faults.py:24-26` | `s:Sender` | aucun |
-| `custom_action_fault` | `faults.py:28-41` | `s:Receiver` | `<{Nom}Fault>` à quatre champs |
-| `invalid_enumeration_context` | `faults.py:43-48` | `s:Sender` | aucun |
+| `directory_error` | `classes/faults/faults.py:22-30` | `s:Receiver` | `<da:Fault>` + `ShortError`/`LongError` |
+| `access_denied` | `faults.py:34-35` | `s:Sender` | aucun |
+| `custom_action_fault` | `faults.py:40-52` | `s:Receiver` | `<{Nom}Fault>` à quatre champs |
+| `invalid_enumeration_context` | `faults.py:58-63` | `s:Sender` | aucun |
 | `TypedFaults.*` | `classes/faults/typed_faults.py` | `s:Sender` sauf `directory` | `Code` + `Message` |
 
 Le `Detail` de `custom_action_fault` porte exactement quatre éléments dans
-l'espace `CustomActions` (`faults.py:30-37`) : `<ArgumentError xsi:nil="true">`,
+l'espace `CustomActions` (`faults.py:41-48`) : `<ArgumentError xsi:nil="true">`,
 `<DirectoryError xsi:nil="true">`, `<Error>` et `<ShortError>`, les deux
-derniers recevant le même texte. C'est aussi le seul générateur à positionner à
-la fois un `<s:Subcode>` (`ca:{Nom}Fault`, `faults.py:40`) et une action de
-faute spécifique — `http://schemas.microsoft.com/2008/1/ActiveDirectory/Data/fault`,
-`src/soap/namespaces.py:13` — là où tous les autres retombent sur l'action
-générique `http://www.w3.org/2005/08/addressing/soap/fault`
-(`classes/soap/soap_envelope.py:18`). C'est ce que le module PowerShell attend
-pour les actions personnalisées.
+derniers recevant le même texte. C'est aussi l'un des deux générateurs à
+positionner à la fois un `<s:Subcode>` (`ca:{Nom}Fault`, `faults.py:51`) et une
+action de faute spécifique — `http://schemas.microsoft.com/2008/1/ActiveDirectory/Data/fault`,
+`src/soap/namespaces.py:13`. L'autre est `invalid_enumeration_context` :
+`wsen:InvalidEnumerationContext` et `http://schemas.xmlsoap.org/ws/2004/09/enumeration/fault`
+(`faults.py:62`, [MS-WSDS] § 3.1.4.2.1.2). La première forme est celle que le
+module PowerShell attend pour les actions personnalisées ; les autres
+générateurs retombent sur l'action générique
+`http://www.w3.org/2005/08/addressing/soap/fault`
+(`classes/soap/soap_envelope.py:18`).
 
 `TypedFaults` (`classes/faults/typed_faults.py:14-64`) offre cinq familles
 prêtes à l'emploi, adossées aux constantes de `src/faults/fault_codes.py:6-24`
@@ -1668,7 +1708,7 @@ Deux chemins secondaires complètent la carte :
 | `MaxCharacters` | faute systématique | ignoré |
 | `MaxTime` | borné par `MaxPullTimeout` | ignoré |
 | Contexte lié à la session | `SessionMismatch` vérifié | non vérifié |
-| Quota de contextes par session | 5 par session, 100 au total | 256 au total, aucun par session |
+| Quota de contextes par session | 5 par session, 100 au total, refus | 256 par processus, aucun par session, éviction |
 | Pagination LDAP | pages LDAP successives | recherche complète puis découpe |
 | Contrôle critique non supporté | échec de l'opération | supprimé silencieusement |
 | `controlValue` binaire | transmis intact | deux-points retirés, UTF-8 forcé |

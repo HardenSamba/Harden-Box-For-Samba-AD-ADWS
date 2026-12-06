@@ -88,6 +88,19 @@ directory bindings — and fails when a key has no entry in
 `tests/dc/handler_actions.py`. **Adding a handler without a test fails the
 suite, on any machine.**
 
+### Enumeration context lifetime
+
+`tests/unit/test_enumeration_context_lifetime.py` drives the real `Enumerate`, `Pull`
+and `Release` handlers, over stubbed bindings where python3-samba is absent, against a
+stand-in directory that answers with bare DNs. What it pins is the registry, not the
+rendering, so the stand-in does not conflict with the decision below. It replays a
+pipeline of 512 users, each looked up by its own base-scope `Enumerate` that is read to
+`EndOfSequence` and never released, and checks that the outer search reads to its end;
+before the fix it failed after 300 lookups. It also pins the answers on an ended context
+(a fault for `Pull`, a `ReleaseResponse` for `Release`) and the eviction order: expired
+contexts first, then the live one left alone the longest
+([03-protocole.md](03-protocole.md#lifetime-of-an-enumeration-context)).
+
 ### Handlers that touch the directory
 
 Decision: `tests/dc/` uses a **real directory**, not a stub. A fake `SambaDB`

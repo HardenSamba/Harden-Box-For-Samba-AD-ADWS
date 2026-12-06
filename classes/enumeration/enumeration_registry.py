@@ -3,18 +3,25 @@ import uuid
 from datetime import datetime, timedelta
 from typing import Dict, List, Optional
 
+from classes.enumeration.context_eviction import make_room
 from classes.enumeration.enumeration_context import EnumerationContext
 
 
+# Holds the enumeration contexts one server process has handed out, ordered
+# from least to most recently used, so that a full registry gives up the one
+# its client has left alone the longest.
 class EnumerationRegistry:
 
     MAX_CONTEXTS = 256
     MAX_RESULTS_PER_CONTEXT = 50000
 
+    # Starts with no context; the registry lives as long as its process.
     def __init__(self, logger: logging.Logger) -> None:
         self.logger = logger
         self._cache: Dict[str, EnumerationContext] = {}
 
+    # Stores a new context and returns its identifier, after dropping the
+    # expired ones and, at the limit, the least recently used live one.
     def create_context(
         self,
         base_dn: str,
@@ -23,10 +30,7 @@ class EnumerationRegistry:
         session_id: Optional[str] = None,
         ttl_seconds: int = 3600,
     ) -> str:
-        if len(self._cache) >= self.MAX_CONTEXTS:
-            oldest_id = min(self._cache, key=lambda k: self._cache[k].created_at)
-            self.logger.warning(f"[ENUM] Cache full, evicting {oldest_id}")
-            del self._cache[oldest_id]
+        make_room(self._cache, self.MAX_CONTEXTS, self.logger)
         ctx_id = str(uuid.uuid4())
         now = datetime.utcnow()
         self._cache[ctx_id] = EnumerationContext(
@@ -40,14 +44,19 @@ class EnumerationRegistry:
         )
         return ctx_id
 
+    # Returns the named context and marks it as the most recently used, or
+    # None when it is unknown or has expired, in which case it is dropped.
     def get_context(self, ctx_id: str) -> Optional[EnumerationContext]:
-        ctx = self._cache.get(ctx_id)
-        if ctx and ctx.is_expired:
-            self.logger.info(f"[ENUM] Context {ctx_id} has expired, removing")
-            del self._cache[ctx_id]
+        ctx = self._cache.pop(ctx_id, None)
+        if ctx is None:
             return None
+        if ctx.is_expired:
+            self.logger.info(f"[ENUM] Context {ctx_id} has expired, removing")
+            return None
+        self._cache[ctx_id] = ctx
         return ctx
 
+    # Forgets the named context; False when the registry did not hold it.
     def release_context(self, ctx_id: str) -> bool:
         if ctx_id in self._cache:
             del self._cache[ctx_id]
@@ -55,6 +64,7 @@ class EnumerationRegistry:
             return True
         return False
 
+    # Pushes the expiry of a context the registry still honours.
     def renew_context(self, ctx_id: str, ttl_seconds: int = 3600) -> bool:
         ctx = self.get_context(ctx_id)
         if ctx is None:

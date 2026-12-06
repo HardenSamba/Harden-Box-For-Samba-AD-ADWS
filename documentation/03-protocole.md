@@ -232,8 +232,9 @@ server ◄ EnumerateResponse {EnumerationContext=UUID, Expires=...}
 client → Pull {EnumerationContext=UUID, MaxElements=N} ─► server
 server ◄ PullResponse {Items=[...], EnumerationContext OR EndOfSequence}
 
-[repeat Pull as many times as needed]
+[repeat Pull until EndOfSequence]
 
+[only when the client stops before EndOfSequence:]
 client → Release {EnumerationContext=UUID}             ─► server
 server ◄ ReleaseResponse
 ```
@@ -241,6 +242,62 @@ server ◄ ReleaseResponse
 The enumeration context is stored in `src/enumeration/enumeration.py` (in memory, keyed by UUID). Since the server runs in forking mode, **each process keeps its own cache**: session stickiness on the Windows side means that every Pull for the same Enumerate lands on the same process (the TCP connection is reused). A context therefore lasts at most as long as its connection, which the server closes after 5 minutes without a request (see [Why `ForkingTCPServer`?](01-architecture.md#why-forkingtcpserver)); a Pull that comes later, on a new connection, gets `Invalid or expired enumeration context`.
 
 `Renew` lets the client extend the expiry; `GetStatus` lets it check the state.
+
+### Lifetime of an enumeration context
+
+A context ends in one of four ways:
+
+| Event | What the server does | Code |
+|---|---|---|
+| The `Pull` that returns the last batch | answers with `wsen:EndOfSequence` and releases the context in the same step | [`pull.py`](../classes/handlers/pull.py) |
+| `Release` | drops the context | [`release.py`](../classes/handlers/release.py) |
+| Expiry, 3600 s after `Enumerate` or the last `Renew` | drops it at the next `Pull`, `Renew` or `GetStatus` that names it, or at the next `Enumerate` served by that process | [`enumeration_registry.py`](../classes/enumeration/enumeration_registry.py), [`context_eviction.py`](../classes/enumeration/context_eviction.py) |
+| End of the connection | the forked process exits with all its contexts | see above |
+
+Only a `Pull` ends a sequence. In the WS-Enumeration version that [MS-WSDS] builds on
+(namespace `2004/09`), an `EnumerateResponse` carries `wsen:Expires` and
+`wsen:EnumerationContext` and nothing else: no items and no `wsen:EndOfSequence`
+(WS-Enumeration § 3.1 and the schema in its Appendix I). A search that finds nothing
+still returns a context, and the first `Pull` on it answers
+`<wsen:Items/><wsen:EndOfSequence/>`.
+
+What the server answers on a context that ended with `EndOfSequence` follows
+WS-Enumeration § 3.2:
+
+- **`Pull`**: once `EndOfSequence` has been returned the context is invalid; a later `Pull`
+  SHOULD get a `wsen:InvalidEnumerationContext` fault and MUST NOT get a `PullResponse`. It
+  gets the fault an unknown context gets: code `s:Sender`, subcode
+  `wsen:InvalidEnumerationContext`, reason `Invalid or expired enumeration context`
+  ([MS-WSDS] § 3.1.4.2.1.2).
+- **`Release`**: the client SHOULD NOT send one after `EndOfSequence`, and for an invalid
+  context the server MAY ignore the request or MAY fault. [MS-WSDS] § 3.1.4.5 defines no
+  invalid-context fault for `Release`. samba-adws answers an ordinary `ReleaseResponse`,
+  as it does for any context it does not hold (see
+  [04-handlers.md](04-handlers.md#an-enumeration-context-a-handler-cannot-use-is-answered-with-a-fault)).
+
+One process holds at most `MAX_CONTEXTS` = 256 contexts. Before it stores a new one, the
+registry drops every expired context; at the limit it then evicts the live context that
+has gone longest without a `Pull`, `Renew` or `GetStatus`, with a `WARNING` in the log.
+The registry is kept in order of use for that. A context that reached `EndOfSequence`
+never holds a slot, since the `Pull` that ended it released it. Evicting is allowed:
+WS-Enumeration § 3 lets a data source invalidate a context at any time. The Microsoft
+service refuses the `Enumerate` instead, with the `ad:EnumerationContextLimitExceeded`
+fault ([MS-WSDS] § 3.1.4.1.3.1); its defaults are 5 contexts per session and 100 in total
+(`MaxEnumCtxsPerSession`, `MaxEnumCtxsTotal`, [MS-WSDS] product behavior note 11).
+samba-adws keeps serving a client that leaves contexts open, at the cost of the one that
+client left alone the longest.
+
+Up to samba-adws 1.0.4, `Pull` sent `EndOfSequence` but kept the context, only `Release`
+dropped one, and a full registry evicted the context created first, expired or not.
+A client that resolves each piped object with its own base-scope `Enumerate`, reads it to
+the end and, as WS-Enumeration asks, sends no `Release`, therefore filled the process that
+also served the outer search. The SambaAD PowerShell module does that over one pooled
+connection per controller. Past 256 lookups the outer context, the oldest, was evicted:
+`Get-ADUser -Filter * | Set-ADUser …` over more than 256 users stopped at about the 257th
+with `Invalid or expired enumeration context`. This is deduced from the code and
+reproduced by
+[`test_enumeration_context_lifetime.py`](../tests/unit/test_enumeration_context_lifetime.py),
+not against a controller.
 
 ## SOAP Faults
 

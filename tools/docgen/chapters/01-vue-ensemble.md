@@ -1007,17 +1007,19 @@ global.
 ## Adhérence de session des contextes d'énumération
 
 Une énumération WS-Enumeration s'étale sur plusieurs messages :
-`Enumerate` (création du contexte) → `Pull` × N → `Release`. Le contexte est
-identifié par un UUID et **stocké en mémoire** :
+`Enumerate` (création du contexte) → `Pull` × N jusqu'à `EndOfSequence`, ou
+`Release` si le client s'arrête avant. Le contexte est identifié par un UUID et
+**stocké en mémoire** :
 
 | Élément | Valeur | Source |
 |---|---|---|
-| Contextes simultanés | `MAX_CONTEXTS = 256` | `classes/enumeration/enumeration_registry.py:11` |
-| Résultats par contexte | `MAX_RESULTS_PER_CONTEXT = 50000` | `classes/enumeration/enumeration_registry.py:12` |
+| Contextes simultanés | `MAX_CONTEXTS = 256` | `classes/enumeration/enumeration_registry.py:15` |
+| Résultats par contexte | `MAX_RESULTS_PER_CONTEXT = 50000` | `classes/enumeration/enumeration_registry.py:16` |
 | Durée de vie | `ttl_seconds = 3600` | `classes/handlers/enumerate.py:67` |
 | `MaxElements` par défaut | `100` si absent | `classes/handlers/pull.py:20` |
-| Éviction | Le contexte le plus ancien | `classes/enumeration/enumeration_registry.py:26-29` |
-| Identifiant | `uuid.uuid4` | `classes/enumeration/enumeration_registry.py:30` |
+| Fin de séquence | Le `Pull` qui renvoie `EndOfSequence` libère le contexte | `classes/handlers/pull.py:56-57` |
+| Éviction | Les contextes expirés, puis le contexte vivant le moins récemment utilisé | `classes/enumeration/context_eviction.py:11-26` |
+| Identifiant | `uuid.uuid4` | `classes/enumeration/enumeration_registry.py:34` |
 | Expiration annoncée | `utcnow + 1 h`, ISO 8601 + `Z` | `classes/handlers/enumerate.py:81` |
 
 Le contexte n'étant partagé par aucun mécanisme inter-processus, **tous les
@@ -1142,7 +1144,7 @@ le message Windows « Le site distant a fermé le flux de transport »
 | `MaxConcurrentCalls` | 32 | Aucune limite |
 | `MaxConcurrentSessions` | 500 | 40 (`ADWS_MAX_CONNECTIONS`) |
 | `MaxEnumCtxsPerSession` | 5 | Aucune limite |
-| `MaxEnumCtxsTotal` | 100 | 256 par processus |
+| `MaxEnumCtxsTotal` | 100 | 256 par processus, éviction au lieu du refus |
 | `MaxEnumContextExpiration` | 00:30:00 | 3600 s |
 | `MaxPullTimeout` | 00:02:00 | Non implémenté |
 | `OperationTimeout` | 00:02:00 | Non implémenté |

@@ -17,6 +17,7 @@ Errors actually encountered in real runs, with their causes and their fixes.
 | Mutations refused | [§ Insufficient rights](#8-insufficient-rights) |
 | Write with accented characters → `ADServerDownException` / `undefined entity` | [§ Non-ASCII characters](#9-non-ascii-characters-in-a-write) |
 | New connections hang while other sessions are open | [§ Connection cap](#12-new-connections-hang-while-other-sessions-are-open) |
+| A pipeline over more than 256 objects stops with `Invalid or expired enumeration context` | [§ Pipeline past 256 objects](#13-a-pipeline-stops-after-about-256-objects) |
 | A connection drops with no fault, log says `[LIMIT]` | [§ Announced size](#10-a-connection-is-closed-on-the-announced-size) |
 | `New-ADComputer` / ADAC *New Computer* → `Failed to parse request XML: not well-formed (invalid token)`, object created but disabled | [§ Characters XML cannot carry](#11-failed-to-parse-request-xml-not-well-formed-invalid-token) |
 
@@ -580,6 +581,30 @@ sudo systemctl restart samba-adws
 ```
 
 A value outside its range stops the service at start: `journalctl -u samba-adws` then ends with the variable named, for example `ValueError: ADWS_MAX_CONNECTIONS='0': expected a whole number from 1 to 1000`.
+
+---
+
+## 13. A pipeline stops after about 256 objects
+
+### Symptom
+
+A pipeline that reads a search and acts on each object, such as `Get-ADUser -Filter * | Set-ADUser -Description …` with the SambaAD PowerShell module, handles about 256 objects, then fails with `Invalid or expired enumeration context`. The same command over fewer objects works.
+
+### Cause
+
+samba-adws 1.0.4 and earlier. Deduced from the code and reproduced by a unit test, not on a controller. Each object in the pipeline is resolved with its own base-scope `Enumerate`, read to `EndOfSequence` and not released, on the same connection, and so in the same server process, as the outer search. Those servers kept a context after `EndOfSequence`, held at most 256 per process, and evicted the one created first: the outer search. See [03-protocole.md](03-protocole.md#lifetime-of-an-enumeration-context).
+
+### Diagnosis
+
+```bash
+sudo journalctl -u samba-adws --no-pager | grep 'Cache full, evicting'
+```
+
+One line per evicted context. samba-adws 1.0.5 and later log `contexts open, evicting live` instead, and only when one process has 256 contexts open that were neither read to the end nor released.
+
+### Fix
+
+Upgrade samba-adws to 1.0.5 or later. Until then, read the search to its end before the pipeline starts, so that its context is no longer needed when the lookups begin: `(Get-ADUser -Filter *) | Set-ADUser -Description …`, or assign the search to a variable first.
 
 ---
 
