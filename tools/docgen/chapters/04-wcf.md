@@ -19,15 +19,15 @@ Trois raisons expliquent ce choix côté Microsoft.
  sur 16 ; le type est porté par l'octet de record, sans reconversion de texte.
 
 Ce n'est pas une optimisation optionnelle. Le client annonce l'encodage dans le
-`KnownEncodingRecord` du préambule NMF (`src/nettcp/nmf.py:321`), dont les valeurs
-possibles sont énumérées en `src/nettcp/nmf.py:178` : `UTF8 = 3`, `UTF16 = 4`,
+`KnownEncodingRecord` du préambule NMF (`src/nettcp/nmf.py:347`), dont les valeurs
+possibles sont énumérées en `src/nettcp/nmf.py:204` : `UTF8 = 3`, `UTF16 = 4`,
 `UNICODE_LITTL_ENDIAN = 5`, `MTOM = 6`, `BINARY = 7`, `BINARY_DICT = 8`. Le module
 `ActiveDirectory` demande le binaire avec dictionnaire de session ; le serveur ne
 négocie rien, il subit. Toute la couche `src/wcf/` existe pour honorer ce contrat.
 
 > `documentation/03-protocole.md` indique `encoding=BINARY_WITH_DICT (3)` dans son
 > tableau de préambule. La valeur `3` correspond en réalité à `UTF8` dans
-> `src/nettcp/nmf.py:179` ; la valeur du binaire avec dictionnaire est `8`.
+> `src/nettcp/nmf.py:205` ; la valeur du binaire avec dictionnaire est `8`.
 > Le comportement du code (voir la section MS-NBFSE plus bas) confirme que le mode
 > réellement pratiqué est bien `BINARY_DICT`. La valeur exacte de l'octet envoyé par le
 > client n'est pas journalisée par ce projet : elle n'est **pas vérifiable dans le code**.
@@ -110,7 +110,7 @@ Trois primitives non-record servent de briques à tous les records.
 Entier non signé sur 31 bits, encodé en base 128, **petit-boutiste par groupes de
 7 bits**, le bit de poids fort de chaque octet servant de bit de continuation
 (`src/wcf/datatypes.py:3`). C'est le même principe que le `varint` de MS-NMF, mais les
-deux implémentations sont distinctes dans ce dépôt (`src/nettcp/nmf.py:43` pour NMF,
+deux implémentations sont distinctes dans ce dépôt (`src/nettcp/nmf.py:63` pour NMF,
 `src/wcf/datatypes.py:7` pour NBFX).
 
 Algorithme d'écriture (`src/wcf/datatypes.py:7`) : tant que la valeur dépasse 0x7F,
@@ -915,7 +915,7 @@ dynamique négocié par session (MS-NBFSE) n'est pas implémenté »), le mécan
 implémenté à la réception**, et volontairement neutralisé à l'émission.
 
 **À la réception** — `SizedEnvelopedMessageRecord.payload_to_xml`
-(`src/nettcp/nmf.py:363`) appelle `build_dictionary(fp, ('client', 'c>s'))` avant
+(`src/nettcp/nmf.py:389`) appelle `build_dictionary(fp, ('client', 'c>s'))` avant
 `Record.parse`. La fonction (`src/nettcp/protocol2xml.py:30`) lit la taille, découpe la
 table en `Utf8String`, attribue les identifiants impairs, puis **fusionne** le résultat
 dans le dictionnaire global du module `src/wcf/dictionary.py` :
@@ -980,7 +980,7 @@ UnicodeDecodeError: 'utf-8' codec can't decode byte 0x82 in position 11:
 invalid start byte
 ```
 
-Les numéros de ligne concordent avec l'arbre actuel (`nmf.py:369` est bien l'appel à
+Les numéros de ligne concordent avec l'arbre actuel (`nmf.py:395` est bien l'appel à
 `build_dictionary`, `protocol2xml.py:38` est bien `Utf8String.parse(table)`,
 `datatypes.py:52` est bien le `decode('utf-8')`) ; seule l'arborescence a changé
 depuis, le dispatcher étant passé de `src/adws/` à `classes/handlers/`.
@@ -1004,7 +1004,7 @@ endroit est le durcissement le plus rentable de toute la couche.
   ============================
   SizedEnvelopedMessageRecord.Payload   (deja desscelle par GSSAPI)
         |
-        | src/nettcp/nmf.py:363   payload_to_xml()
+        | src/nettcp/nmf.py:389   payload_to_xml()
         v
   build_dictionary()                    src/nettcp/protocol2xml.py:30
         |  (table de session -> dictionnaire global)
@@ -1035,7 +1035,7 @@ endroit est le durcissement le plus rentable de toute la couche.
   b"\x00" + encoded                     classes/handlers/dispatcher.py:49
         |  (prefixe MS-NBFSE vide)
         v
-  SizedEnvelopedMessageRecord           classes/server/protocol.py:172
+  SizedEnvelopedMessageRecord           classes/server/message_phase.py:74
 ```
 
 ## Le rôle de `html_parser.py`

@@ -16,7 +16,7 @@ Errors actually encountered in real runs, with their causes and their fixes.
 | `Unable to find a default server` / ADAC does not connect (`1355`) | [§ ADWS discovery](#7-unable-to-find-a-default-server) |
 | Mutations refused | [§ Insufficient rights](#8-insufficient-rights) |
 | Write with accented characters → `ADServerDownException` / `undefined entity` | [§ Non-ASCII characters](#9-non-ascii-characters-in-a-write) |
-| New connections hang while other sessions are open | [§ Forty connections](#12-new-connections-hang-while-other-sessions-are-open) |
+| New connections hang while other sessions are open | [§ Connection cap](#12-new-connections-hang-while-other-sessions-are-open) |
 | A connection drops with no fault, log says `[LIMIT]` | [§ Announced size](#10-a-connection-is-closed-on-the-announced-size) |
 | `New-ADComputer` / ADAC *New Computer* → `Failed to parse request XML: not well-formed (invalid token)`, object created but disabled | [§ Characters XML cannot carry](#11-failed-to-parse-request-xml-not-well-formed-invalid-token) |
 
@@ -87,7 +87,7 @@ Get-ADUser : Le site distant a fermé le flux de transport.
 1. **GSSAPI error** during the preamble (see [§ 1](#1-kerberos--spn)).
 2. **Handler crash** on the server side: the dispatcher layer normally converts it into a SOAP fault, but an exception in the WCF/NMF layer cuts the raw connection.
 3. **Firewall** closing the connection after a delay.
-4. **Idle session closed by the server.** An authenticated session that receives no request for 5 minutes is ended by samba-adws (10 seconds before authentication). A client that keeps its connection between cmdlets then finds it closed: its next request fails (`Broken pipe`, or the session ends without an answer), and a search whose next page it asks for afterwards gets `Invalid or expired enumeration context`. Up to samba-adws 1.0.3 this happened after 10 seconds; observed with the SambaAD PowerShell module, whose second cmdlet typed in a console usually failed.
+4. **Idle session closed by the server.** An authenticated session that receives no request for 5 minutes (`ADWS_IDLE_TIMEOUT`, see [installation § 3.1](02-installation.md#31-the-configuration-file)) is ended by samba-adws. Before authentication the limits are 10 seconds for each read and 30 seconds for the whole handshake. A client that keeps its connection between cmdlets then finds it closed: its next request fails (`Broken pipe`, or the session ends without an answer), and a search whose next page it asks for afterwards gets `Invalid or expired enumeration context`. Up to samba-adws 1.0.3 this happened after 10 seconds; observed with the SambaAD PowerShell module, whose second cmdlet typed in a console usually failed.
 
 ### Diagnosis
 
@@ -97,7 +97,7 @@ On the DC:
 sudo journalctl -u samba-adws -n 200 --no-pager
 ```
 
-Look for the last trace before the close. If it is a `Traceback`, this is a server bug. If it is `[MESSAGES] ▶ Sending EndRecord to client` followed by `[CONNECTION CLOSED]`, with no request in the 5 minutes before, the server ended an idle session (cause 4; at the `DEBUG` level the line before reads `[MESSAGES] ⏱ Connection timeout (no more client messages)`). If it is `[CONNECTION CLOSED]` with no error and no timeout, it is most likely a network issue.
+Look for the last trace before the close. If it is a `Traceback`, this is a server bug. If it is `[MESSAGES] ▶ Sending EndRecord to client` followed by `[CONNECTION CLOSED]`, with no request in the `ADWS_IDLE_TIMEOUT` seconds before (5 minutes by default), the server ended an idle session (cause 4; at the `DEBUG` level the line before reads `[MESSAGES] ⏱ Connection timeout (no more client messages)`). If it is `[CONNECTION CLOSED]` with no error and no timeout, it is most likely a network issue.
 
 ---
 
@@ -477,9 +477,9 @@ is ignored by the client anyway (§ 6).
 If the client is hostile or broken, nothing to do: this is the control working.
 
 If a legitimate request is being refused, the request is genuinely larger than
-1 MB. That is unusual — the ceiling bounds the **request**, not the response, so a
+the ceiling, 1 MB by default. That is unusual — the ceiling bounds the **request**, not the response, so a
 large `Get-ADUser -Filter *` result is unaffected. A write of a very large
-attribute value can reach it. Raise the ceiling and restart:
+attribute value can reach it. Raise the ceiling, up to 67108864 (64 MiB), and restart:
 
 ```bash
 sudo sed -i 's/^ADWS_MAX_MESSAGE_SIZE=.*/ADWS_MAX_MESSAGE_SIZE=4194304/' /etc/hardensamba/samba-adws/samba-adws.conf
@@ -556,7 +556,7 @@ Clients that are already connected keep working, but a new console or tool canno
 
 ### Cause
 
-Deduced from the code, not reproduced on a controller. The server forks one process per connection and runs at most 40 at once (`socketserver.ForkingMixIn.max_children`, left at its default). While 40 are alive, the listener accepts nothing until one of them ends; connections then wait in a backlog of 5, and the others time out. Since 1.0.4 an authenticated session that goes silent keeps its process for up to 5 minutes (see [cause 4 in § 2](#2-connection-closed-on-the-windows-side)), so 40 sessions that ran a cmdlet in the last 5 minutes are enough. A PowerShell session using the SambaAD module keeps one connection per ADWS endpoint it has used, up to five.
+Deduced from the code, not reproduced on a controller. The server forks one process per connection and runs at most `ADWS_MAX_CONNECTIONS` at once, 40 by default (`socketserver.ForkingMixIn.max_children`; up to 1.0.4 fixed at 40). While that many are alive, the listener accepts nothing until one of them ends; connections then wait in a backlog of 5, and the others time out. An authenticated session that goes silent keeps its process for up to `ADWS_IDLE_TIMEOUT`, 5 minutes by default (see [cause 4 in § 2](#2-connection-closed-on-the-windows-side)), so 40 sessions that ran a cmdlet in the last 5 minutes are enough. A PowerShell session using the SambaAD module keeps one connection per ADWS endpoint it has used, up to five. A connection that does not authenticate frees its place within 30 seconds of opening: up to 1.0.4 a peer that sent a byte every few seconds could keep one indefinitely.
 
 ### Diagnosis
 
@@ -566,24 +566,29 @@ On the DC, count the connections established to port 9389:
 ss -Htn state established '( sport = :9389 )' | wc -l
 ```
 
+Compare it with the cap in force, which the service logs when it starts: `ADWS server started on 0.0.0.0:9389, at most 40 connections, sessions idle for 300 s closed`.
+
 ### Fix
 
-Close the PowerShell sessions that are no longer used: their connections end with their process. Otherwise each idle connection is closed 5 minutes after its last request. `sudo systemctl restart samba-adws` ends every session at once.
+Close the PowerShell sessions that are no longer used: their connections end with their process. Otherwise each idle connection is closed `ADWS_IDLE_TIMEOUT` seconds after its last request. `sudo systemctl restart samba-adws` ends every session at once.
+
+If the controller regularly serves more sessions than that, raise `ADWS_MAX_CONNECTIONS` (up to 1000), or shorten `ADWS_IDLE_TIMEOUT` so that idle sessions give their place back sooner, in `/etc/hardensamba/samba-adws/samba-adws.conf`, then restart. Size the cap against memory: each connection is a process of about 35 MB on a lab controller (measured), so 40 connections can take about 1.4 GB.
+
+```bash
+sudo sed -i 's/^ADWS_MAX_CONNECTIONS=.*/ADWS_MAX_CONNECTIONS=80/' /etc/hardensamba/samba-adws/samba-adws.conf
+sudo systemctl restart samba-adws
+```
+
+A value outside its range stops the service at start: `journalctl -u samba-adws` then ends with the variable named, for example `ValueError: ADWS_MAX_CONNECTIONS='0': expected a whole number from 1 to 1000`.
 
 ---
 
 ## Enabling more logs
 
-By default the server logs at `INFO`. To make it verbose, change this in [`classes/server/config.py`](../classes/server/config.py):
+By default the server logs at `INFO`. To make it verbose, set `ADWS_LOG_LEVEL=DEBUG` in `/etc/hardensamba/samba-adws/samba-adws.conf` (read by [`classes/server/config.py`](../classes/server/config.py)), then restart:
 
-```python
-@dataclass
-class LogConfig:
-    level: int = logging.DEBUG     # instead of logging.INFO
-```
-
-Then restart:
 ```bash
+sudo sed -i 's/^ADWS_LOG_LEVEL=.*/ADWS_LOG_LEVEL=DEBUG/' /etc/hardensamba/samba-adws/samba-adws.conf
 sudo systemctl restart samba-adws
 ```
 

@@ -143,7 +143,7 @@ SPNs*); the from-checkout installer below does it for you.
 `install.sh` wrote `/etc/default/samba-adws` and rendered a unit under
 `/etc/systemd/system/`. The package's unit reads that file first and the
 conffile second, and the conffile wins where both name a variable — as
-shipped it names all five, so a setting changed in the old file does not
+shipped it names all seven, so a setting changed in the old file does not
 take effect until it is carried into `/etc/hardensamba/samba-adws/samba-adws.conf`
 by hand. A unit in `/etc/systemd/system/` shadows the package's; today's
 `install.sh` removes that unit when it finds it, and its `--uninstall` does
@@ -167,17 +167,30 @@ installer script installs the same file at the same path (and keeps one that
 is already there). An installer of an earlier version wrote the same variables
 to `/etc/default/samba-adws` instead; the unit still reads that file first if
 it exists, but the conffile is read second and wins where both name a
-variable, and as shipped it names all five - so a setting from that file only
+variable, and as shipped it names all seven - so a setting from that file only
 takes effect once it is carried into the conffile. A change takes effect on
 `systemctl restart samba-adws`, not before.
 
 | Variable | Default | Meaning |
 |---|---|---|
 | `ADWS_HOST` | `0.0.0.0` | Address the listener binds. |
-| `ADWS_PORT` | `9389` | Port. 9389 is the port Microsoft assigns to ADWS; a client will not look elsewhere. |
+| `ADWS_PORT` | `9389` | Port, 1 to 65535. 9389 is the port Microsoft assigns to ADWS; a client will not look elsewhere. |
 | `ADWS_LOG_FILE` | `/var/log/samba-adws/adws.log` | Rotating log file. |
 | `ADWS_LOG_LEVEL` | `INFO` | `DEBUG` adds the record-by-record protocol trace. |
-| `ADWS_MAX_MESSAGE_SIZE` | `1048576` (1 MB) | Ceiling on any length a client announces, in bytes. |
+| `ADWS_MAX_MESSAGE_SIZE` | `1048576` (1 MB) | Ceiling on any length a client announces, in bytes, 65536 to 67108864 (64 KiB to 64 MiB). |
+| `ADWS_IDLE_TIMEOUT` | `300` (5 minutes) | Seconds an authenticated session may stay silent before the service closes it, 1 to 86400. |
+| `ADWS_MAX_CONNECTIONS` | `40` | Connections served at once, 1 to 1000. Each is a process of about 35 MB. |
+
+The four numeric variables are checked when the service starts. A value that
+is not a whole number within the range the table gives stops it, with the
+variable named in the error rather than a value it cannot use reaching the
+connections; `journalctl -u samba-adws` then ends with, for example,
+`ValueError: ADWS_PORT='9389x': expected a whole number from 1 to 65535`. An
+empty value (`ADWS_PORT=`) means the default. Up to 1.0.4 the port and the
+ceiling were read with no check: a ceiling of 0 refused every connection, one
+below a GSSAPI frame refused any request large enough to fill one, port 0 bound
+a port no client looks for, and a typo failed with a Python error that named no
+variable.
 
 `ADWS_MAX_MESSAGE_SIZE` bounds what an unauthenticated peer can make the server
 allocate. Two of the lengths read on a connection — the `Via` address and the
@@ -189,10 +202,29 @@ fault, because at that layer there is no message to relate a fault to.
 
 The default matches the `MaxReceivedMessageSize` of the Windows ADWS service,
 documented by Microsoft as 1 MB, so a client that works against a Windows
-domain controller works against this one. Raise it only if a legitimate request
-is refused, and read
+domain controller works against this one. The range starts at 64 KiB because
+a Windows client writes GSSAPI frames of up to 0xFC30 bytes, and stops at
+64 MiB because past that forty unauthenticated peers could hold gigabytes.
+Raise it only if a legitimate request is refused, and read
 [Troubleshooting § 10](06-depannage.md#10-a-connection-is-closed-on-the-announced-size)
 first.
+
+`ADWS_IDLE_TIMEOUT` is the silence a session survives. The SambaAD PowerShell
+module keeps its connection between cmdlets, so the next cmdlet after a longer
+pause finds it closed and fails (see
+[Troubleshooting § 2](06-depannage.md#2-connection-closed-on-the-windows-side),
+cause 4); a WCF service closes an idle session after its `receiveTimeout`, 10
+minutes by default.
+`ADWS_MAX_CONNECTIONS` caps the processes the service forks; once it is reached
+a new client waits until a connection ends (see
+[Troubleshooting § 12](06-depannage.md#12-new-connections-hang-while-other-sessions-are-open)).
+The two pull in opposite directions: a longer timeout keeps idle sessions, and
+their places, for longer. Neither could be set up to 1.0.4: the timeout was
+fixed (300 seconds in 1.0.4) and the cap was always 40.
+
+Before a client has authenticated, the limits are fixed: 10 seconds for each
+read and 30 seconds for the whole handshake, the default
+`channelInitializationTimeout` of a WCF service.
 
 ## 4. From a checkout: the installer script
 
@@ -244,7 +276,7 @@ SambaAD ADWS Server Starting
 ============================================================
 NMF protocol registered
 [LDB] Backend verification passed
-ADWS server started on 0.0.0.0:9389
+ADWS server started on 0.0.0.0:9389, at most 40 connections, sessions idle for 300 s closed
 ```
 
 The unit `install.sh` installs is the package's own,

@@ -114,7 +114,7 @@ missing, and enables nothing. It prints each path it installs.
 | **Enable and start** | `sudo systemctl enable --now samba-adws` |
 | **Stop cleanly** | `sudo tools/installation/stop.sh` |
 | Restart | `sudo systemctl restart samba-adws` |
-| Reconfigure (host/port/log) | edit `/etc/hardensamba/samba-adws/samba-adws.conf` then restart |
+| Reconfigure (host/port/log/limits) | edit `/etc/hardensamba/samba-adws/samba-adws.conf` then restart |
 | Uninstall | `sudo tools/installation/install.sh --uninstall` |
 | Follow the logs | `journalctl -u samba-adws -f` |
 

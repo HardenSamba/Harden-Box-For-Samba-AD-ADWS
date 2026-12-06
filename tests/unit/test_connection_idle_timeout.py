@@ -12,9 +12,7 @@ The phases are stood in for, so the test needs neither a client nor a domain.
 """
 from __future__ import annotations
 
-import importlib
 import logging
-import sys
 from types import ModuleType
 from typing import Any, Iterator, List, Optional, Tuple
 from unittest.mock import MagicMock
@@ -22,34 +20,14 @@ from unittest.mock import MagicMock
 import pytest
 
 from classes.server.config import Config
-
-# The directory bindings the dispatcher and the protocol handler import.
-BINDINGS = ("ldb", "samba", "samba.param", "samba.credentials", "samba.gensec",
-            "samba.auth", "samba.samdb", "samba.dcerpc", "samba.ndr",
-            "samba.dsdb", "gssapi")
+from tests.unit.binding_stubs import imported_over_stubs
 
 
 # The connection module, imported over stubs where the bindings are absent.
-#
-# The stubs, and every module imported over them, are taken out of
-# `sys.modules` afterwards: left there, they would stand in for the real
-# bindings in the tests collected after this one, which skip when `ldb` is
-# missing and would otherwise run against a stub.
 @pytest.fixture(scope="module")
 def connection() -> Iterator[ModuleType]:
-    before = set(sys.modules)
-    stubbed = False
-    for name in BINDINGS:
-        try:
-            importlib.import_module(name)
-        except ImportError:
-            sys.modules.setdefault(name, MagicMock())
-            stubbed = True
-    try:
-        yield importlib.import_module("classes.server.connection")
-    finally:
-        for name in set(sys.modules) - before if stubbed else ():
-            del sys.modules[name]
+    with imported_over_stubs("classes.server.connection") as module:
+        yield module
 
 
 class RecordingSocket:

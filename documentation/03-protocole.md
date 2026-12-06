@@ -41,7 +41,7 @@ The client sends a **fixed sequence of records** with no prior negotiation:
 
 The server answers nothing until it has received `UpgradeRequestRecord`: it just accumulates. If the sequence is invalid, it closes the connection without a reply.
 
-In the code: `src/nettcp/nmf.py` (parsing) + `classes/server/protocol.py` (state machine).
+In the code: `src/nettcp/nmf.py` (parsing) + `classes/server/protocol.py` (state machine), which hands this phase to `classes/server/preamble_phase.py`.
 
 ## Phase 2: GSSAPI negotiation
 
