@@ -948,7 +948,7 @@ que soit la profondeur d'instanciation des handlers. Or `HandlerRegistry`
 instancie **tous** les handlers d'un coup, par compréhension de dictionnaire sur
 `HANDLER_FACTORIES` (`classes/handlers/handler_registry.py:11-13`), et
 `BaseHandler.__init__` construit un `SambaDB` pour chacun
-(`classes/handlers/base.py:21`).
+(`classes/handlers/base.py:25`).
 
 Le décompte exact est plus élevé qu'il n'y paraît, car cinq handlers
 composites en instancient d'autres dans leur propre constructeur :
@@ -984,10 +984,10 @@ pas surestimer l'effet des caches.
 
 | Cache | Emplacement | Portée réelle |
 |---|---|---|
-| `ServiceContext` (singleton) | `classes/server/service_context.py:21-26` | Un fork |
+| `ServiceContext` (singleton) | `classes/server/service_context.py:26-31` | Un fork |
 | `LdapSessionPool` | `classes/directory/ldap_session_pool.py:13` | Un fork |
 | `InstanceIndex` | `classes/directory/instance_index.py:9` | Un fork |
-| `SyntaxCache` par `SamDB` | `classes/server/service_context.py:28-35` | Un fork |
+| `SchemaSyntaxes` (syntaxes du schéma) | `classes/server/service_context.py:23` | Un fork, relu après 1 h |
 | `EnumerationRegistry` | `src/enumeration/enumeration.py:6-13` | Un fork |
 | `SchemaHandler._CACHE` | `classes/handlers/schema.py` (attribut de classe) | Un fork |
 

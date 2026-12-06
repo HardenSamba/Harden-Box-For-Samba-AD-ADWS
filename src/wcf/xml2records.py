@@ -12,53 +12,17 @@ try:
 except ImportError:
     from html.entities import name2codepoint
 
-import re
-import base64
 import logging
-import datetime
 
 log = logging.getLogger(__name__)
 
 from src.wcf.records import *
 from src.wcf.dictionary import inverted_dict
-
-
-_DOTNET_EPOCH_OFFSET_SECONDS = 62135596800
-
-
-def _parse_datetime_to_ticks(text):
-    head = text
-    tz = 0
-    if head.endswith("Z"):
-        head = head[:-1]
-        tz = 1
-    elif len(head) >= 6 and (head[-6] in "+-") and head[-3] == ":":
-        head = head[:-6]
-        tz = 2
-    if "." in head:
-        date_part, frac = head.split(".", 1)
-        frac = (frac + "0000000")[:7]
-    else:
-        date_part, frac = head, "0"
-    fmt = "%Y-%m-%d" if "T" not in date_part else "%Y-%m-%dT%H:%M:%S"
-    dt = datetime.datetime.strptime(date_part, fmt)
-    seconds = int(dt.replace(tzinfo=datetime.timezone.utc).timestamp()) + _DOTNET_EPOCH_OFFSET_SECONDS
-    ticks = seconds * 10000000 + int(frac)
-    return ticks, tz
+from src.nbfx.typed_text import text_record
 
 
 classes = Record.records.values()
 classes = dict([(c.__name__, c) for c in classes])
-#inverted_dict = dict([(n,v) for n,v in inverted_dict.iteritems()])
-
-
-int_reg = re.compile(r'^-?[1-9]\d*$')
-uint_reg = re.compile(r'^[1-9]\d*$')
-uuid_reg = re.compile(r'^(([a-fA-F0-9]{8})-(([a-fA-F0-9]{4})-){3}([a-fA-F0-9]{12}))$')
-uniqueid_reg = re.compile(r'^urn:uuid:(([a-fA-F0-9]{8})-(([a-fA-F0-9]{4})-){3}([a-fA-F0-9]{12}))$')
-base64_reg = re.compile(r'^[a-zA-Z0-9/+]*={0,2}$')
-float_reg = re.compile(r'^-?(INF)|(NaN)|(\d+(\.\d+)?)$')
-datetime_reg = re.compile(r'^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}:\d{2}(\.\d{1,7})?)?(Z|(\+|-\d{2}:\d{2}))')
 
 
 class XMLParser(HTMLParser):
@@ -114,71 +78,12 @@ class XMLParser(HTMLParser):
         #if end:
         #    textrecord.type += 1
 
+    # Whitespace alone between elements is not content; any other text, and
+    # any attribute value, is carried exactly as it is ([MC-NBFX] 2.2.3).
     def _parse_data(self, data, is_cdata=False):
-        if not is_cdata:
-            data = data.strip()
-        b64 = False
-        try:
-            if base64_reg.match(data):
-                base64.b64decode(data)
-                b64 = True
-        except:
-            b64 = False
-        if data == '0':
-            return ZeroTextRecord()
-        elif data == '1':
-            return OneTextRecord()
-        elif data.lower() == 'false':
-            return FalseTextRecord()
-        elif data.lower() == 'true':
-            return TrueTextRecord()
-        elif len(data) > 3 and data[1] == ':' and data[2:] in inverted_dict:
-            return QNameDictionaryTextRecord(data[0], inverted_dict[data[2:]])
-        elif uniqueid_reg.match(data):
-            m = uniqueid_reg.match(data)
-            return UniqueIdTextRecord(m.group(1))
-        elif uuid_reg.match(data):
-            m = uuid_reg.match(data)
-            return UuidTextRecord(m.group(1))
-        elif int_reg.match(data):
-            val = int(data)
-            if -128 <= val < 128:
-                return Int8TextRecord(val)
-            elif -2**16/2 <= val < 2**16/2:
-                return Int16TextRecord(val)
-            elif -2**32/2 <= val < 2**32/2:
-                return Int32TextRecord(val)
-            elif -2**64 <= val < 2**64/2:
-                return Int64TextRecord(val)
-            elif 0 <= val < 2**64:
-                return UInt64TextRecord(val)
-        elif data == '':
+        if not is_cdata and not data.strip():
             return EmptyTextRecord()
-        elif b64:
-            data = base64.b64decode(data)
-            val = len(data)
-            if val < 2**8:
-                return Bytes8TextRecord(data)
-            elif val < 2**16:
-                return Bytes16TextRecord(data)
-            elif val < 2**32:
-                return Bytes32TextRecord(data)
-        elif float_reg.match(data):
-            return DoubleTextRecord(float(data))
-        elif data in inverted_dict:
-            return DictionaryTextRecord(inverted_dict[data])
-        elif datetime_reg.match(data):
-            ticks, tz = _parse_datetime_to_ticks(data)
-            return DatetimeTextRecord(ticks, tz)
-
-        # text as fallback
-        val = len(data.encode('utf-16le'))
-        if val < 2**8:
-            return UnicodeChars8TextRecord(data)
-        elif val < 2**16:
-            return UnicodeChars16TextRecord(data)
-        elif val < 2**32:
-            return UnicodeChars32TextRecord(data)
+        return text_record(data)
 
     def _parse_attr(self, name, value):
 
@@ -193,7 +98,7 @@ class XMLParser(HTMLParser):
                 else:
                     return XmlnsAttributeRecord(name, value)
             elif len(prefix) == 1:
-                value = self._parse_data(value)
+                value = self._parse_data(value, True)
                 cls_name = 'Attribute' + prefix.upper() + 'Record'
                 if name in inverted_dict:
                     return classes['PrefixDictionary' +
@@ -201,7 +106,7 @@ class XMLParser(HTMLParser):
                 else:
                     return classes['Prefix' + cls_name](name, value)
             else:
-                value = self._parse_data(value)
+                value = self._parse_data(value, True)
                 if name in inverted_dict:
                     return DictionaryAttributeRecord(prefix,
                             inverted_dict[name], value)
@@ -213,7 +118,7 @@ class XMLParser(HTMLParser):
             else:
                 return ShortXmlnsAttributeRecord(value)
         else:
-            value = self._parse_data(value)
+            value = self._parse_data(value, True)
             if name in inverted_dict:
                 return ShortDictionaryAttributeRecord(inverted_dict[name], value)
             else:

@@ -67,7 +67,7 @@ Conséquences à connaître :
  `11111111-1111-1111-1111-111111111111` ;
 - le second candidat `f"{obj_ref},{self.naming_context}"` (`get.py:214`) est
  **du code mort** : il est gardé par `hasattr(self, 'naming_context')`
- (`get.py:213`) et ni `BaseHandler.__init__` (`classes/handlers/base.py:19-29`)
+ (`get.py:213`) et ni `BaseHandler.__init__` (`classes/handlers/base.py:23-33`)
  ni `GetHandler` ne définissent cet attribut — le contexte de nommage n'est
  accessible que par la méthode `self.db.naming_context`. Un DN relatif n'est
  donc jamais complété ;
@@ -382,7 +382,7 @@ Le parseur du dépôt collecte tous les `<da:AttributeType>` en profondeur et
 préfixe `ad:` reste attaché au nom. `AttributeRenderer._normalize_request`
 (`xml_renderer.py:61-73`) sait pourtant retirer les deux, mais n'est jamais
 sollicité : le paramètre `requested` de `render_attributes` n'est passé par
-**aucun** des quatre appelants (`get.py:142`, `schema.py:70`,
+**aucun** des quatre appelants (`get.py:142`, `schema.py:66`,
 `object_projector.py:23` et `:31`). C'est du code mort. Le filtrage effectif a
 lieu en amont, dans `GetHandler._prepare_attributes` (`get.py:67-77`), par
 comparaison en minuscules et sans dépréfixage : un
@@ -660,162 +660,167 @@ La preuve que ce sont deux axes indépendants tient dans une contrainte forte du
 client : le désérialiseur de valeurs du client n'accepte
 que deux jetons, `xsd:string` et `xsd:base64Binary`, et lève
 `UnknownAttributeType` sur tout autre. Un entier, un booléen ou une date
-voyagent donc en `xsd:string` ; seul du binaire voyage en base64. Le dépôt
-encode cette règle explicitement dans `XSI_TYPE_BY_OID`
-(`src/serialization/syntax_constants.py:76-87`).
+voyagent donc en `xsd:string` ; seul du binaire voyage en base64.
+`[MS-ADDM]` 2.3.4 fixe la règle : `xsd:base64Binary` pour `OctetString`,
+`SidString`, `NTSecurityDescriptor` et `ReplicaLink`, `xsd:string` pour toutes
+les autres syntaxes. Le dépôt l'encode dans `BASE64_SYNTAXES`
+(`src/serialization/syntax_constants.py:36-38`).
 
-## L'énumération `DirectorySyntaxType` complète
+Les deux décisions partent pourtant d'une même donnée : le nom de syntaxe que
+rend `SyntaxRegistry.ldap_syntax_name_for`
+(`classes/serialization/syntaxes.py:26-34`). Il devient le `LdapSyntax`, et le
+codec de valeurs choisit l'encodage d'après lui.
 
-Telle que définie par le service Microsoft (23 membres,
-dans l'ordre de déclaration).
+## Les 23 syntaxes et leur définition dans le schéma
 
-| Membre | Émis par ce projet | Membre | Émis par ce projet |
-|---|---|---|---|
-| `Boolean` | oui | `NTSecurityDescriptor` | oui |
-| `Enumeration` | non | `NumericString` | non |
-| `Integer` | oui | `ObjectIdentifier` | oui |
-| `LargeInteger` | oui | `OctetString` | oui |
-| `AccessPoint` | non | `PrintableString` | non |
-| `DNString` | non | `SidString` | oui |
-| `ORName` | non | `TeletexString` | non |
-| `DNBinary` | non | `UnicodeString` | oui (défaut) |
-| `DSDNString` | oui | `UTCTimeString` | non |
-| `PresentationAddress` | non | `GeneralizedTimeString` | oui |
-| `ReplicaLink` | non | | |
-| `CaseString` | non | | |
-| `IA5String` | non | | |
+`[MS-ADTS]` 3.1.1.2.2.2 identifie chaque syntaxe par les attributs
+`attributeSyntax`, `oMSyntax` et, pour `2.5.5.7` et `2.5.5.14`, `oMObjectClass`
+de l'objet `attributeSchema` ; `[MS-ADDM]` 2.3.4 donne le nom porté par
+`LdapSyntax` et le `xsi:type`. Le dépôt reprend cette table dans
+`src/serialization/schema_syntax_table.py:31-60` ; `addm_syntax_name`
+(`:65-70`) la consulte.
 
-Dix membres sur vingt-trois sont produits. Les treize autres n'apparaissent pas
-dans `SYNTAX_NAME_BY_OID` ni dans `NAME_OVERRIDES`
-(`src/serialization/syntax_constants.py:104-132`) : un attribut de syntaxe
-`DNBinary` ou `ReplicaLink` sortira étiqueté `UnicodeString` par défaut.
+| `LdapSyntax` | `attributeSyntax` | `oMSyntax` | `oMObjectClass` | `xsi:type` |
+|---|---|---|---|---|
+| `Boolean` | `2.5.5.8` | 1 | — | `xsd:string` |
+| `Enumeration` | `2.5.5.9` | 10 | — | `xsd:string` |
+| `Integer` | `2.5.5.9` | 2 | — | `xsd:string` |
+| `LargeInteger` | `2.5.5.16` | 65 | — | `xsd:string` |
+| `AccessPoint` | `2.5.5.14` | 127 | `1.3.12.2.1011.28.0.702` | `xsd:string` |
+| `DNString` | `2.5.5.14` | 127 | `1.2.840.113556.1.1.1.12` | `xsd:string` |
+| `ORName` | `2.5.5.7` | 127 | `2.6.6.1.2.5.11.29` | `xsd:string` |
+| `DNBinary` | `2.5.5.7` | 127 | `1.2.840.113556.1.1.1.11` | `xsd:string` |
+| `DSDNString` | `2.5.5.1` | 127 | (`1.3.12.2.1011.28.0.714`) | `xsd:string` |
+| `PresentationAddress` | `2.5.5.13` | 127 | (`1.3.12.2.1011.28.0.732`) | `xsd:string` |
+| `ReplicaLink` | `2.5.5.10` | 127 | (`1.2.840.113556.1.1.1.6`) | `xsd:base64Binary` |
+| `CaseString` | `2.5.5.3` | 27 | — | `xsd:string` |
+| `IA5String` | `2.5.5.5` | 22 | — | `xsd:string` |
+| `NTSecurityDescriptor` | `2.5.5.15` | 66 | — | `xsd:base64Binary` |
+| `NumericString` | `2.5.5.6` | 18 | — | `xsd:string` |
+| `ObjectIdentifier` | `2.5.5.2` | 6 | — | `xsd:string` |
+| `OctetString` | `2.5.5.10` | 4 | — | `xsd:base64Binary` |
+| `PrintableString` | `2.5.5.5` | 19 | — | `xsd:string` |
+| `SidString` | `2.5.5.17` | 4 | — | `xsd:base64Binary` |
+| `TeletexString` | `2.5.5.4` | 20 | — | `xsd:string` |
+| `UnicodeString` | `2.5.5.12` | 64 | — | `xsd:string` |
+| `UTCTimeString` | `2.5.5.11` | 23 | — | `xsd:string` |
+| `GeneralizedTimeString` | `2.5.5.11` | 24 | — | `xsd:string` |
 
-## Table de correspondance exhaustive
+Entre parenthèses, une classe que le couple `attributeSyntax`/`oMSyntax`
+suffit à déterminer : le code ne la lit que pour `2.5.5.7` et `2.5.5.14`. Le
+schéma la porte encodée en BER (`[MS-ADTS]` le précise), et c'est sous cette
+forme binaire que la table la compare. Dans le schéma de Samba 4.22 du
+laboratoire, 1 499 objets `attributeSchema` relèvent tous de ces lignes ; 93
+sont des `Boolean`.
 
-Les identifiants de la colonne « OID interne » sont ceux définis dans
-`src/serialization/syntax_constants.py:3-12`. Attention : ce sont des **clés de
-répartition internes**, pas nécessairement les OID de syntaxe LDAP canoniques.
-En particulier `SYNTAX_DIRECTORY_STRING` vaut `2.5.4.3`, qui est en réalité
-l'OID du type d'attribut `cn` et non celui de *Directory String*
-(`1.3.6.1.4.1.1466.115.121.1.15`) ; il sert ici de sentinelle de repli.
+## L'ordre de résolution
 
-| Bucket (constante) | OID interne | `LdapSyntax` émis | `xsi:type` |
-|---|---|---|---|
-| `INTEGER_ATTRIBUTES` | `1.3.6.1.4.1.1466.115.121.1.27` | `Integer` | `xsd:string` |
-| `LARGE_INTEGER_ATTRIBUTES` | `1.2.840.113556.1.4.906` | `LargeInteger` | `xsd:string` |
-| `BOOLEAN_ATTRIBUTES` | `1.3.6.1.4.1.1466.115.121.1.7` | `Boolean` | `xsd:string` |
-| `GENERALIZED_TIME_ATTRIBUTES` | `1.3.6.1.4.1.1466.115.121.1.24` | `GeneralizedTimeString` | `xsd:string` |
-| `BINARY_ATTRIBUTES` | `1.3.6.1.4.1.1466.115.121.1.40` | `OctetString` | `xsd:base64Binary` |
-| `DN_ATTRIBUTES` | `1.3.6.1.4.1.1466.115.121.1.12` | `DSDNString` | `xsd:string` |
-| (non peuplé) | `1.2.840.113556.1.4.907` | `SidString` | `xsd:base64Binary` |
-| (non peuplé) | `1.3.6.1.4.1.1466.115.121.1.38` | `ObjectIdentifier` | `xsd:string` |
-| repli | `2.5.4.3` | `UnicodeString` | `xsd:string` |
+`ldap_syntax_name_for` répond, dans cet ordre :
 
-Deux constantes ne sont **jamais** produites par `syntax_for` car aucun attribut
-n'y est semé : `SYNTAX_SID` et `SYNTAX_OID_STRING`. Les attributs concernés
-obtiennent leur nom de syntaxe uniquement par la table de surcharges
-`NAME_OVERRIDES`, tandis que leur **encodage de valeur** suit le bucket dans
-lequel ils sont réellement placés. `objectSid` est ainsi dans
-`BINARY_ATTRIBUTES` (encodage base64, correct) mais étiqueté `SidString` par
-surcharge (correct aussi). Le résultat sur le fil est juste ; le chemin est
-indirect.
+- **1.** Les surcharges `NAME_OVERRIDES`
+ (`src/serialization/syntax_constants.py:110-123`).
+- **2.** Le schéma, par `SchemaSyntaxes.lookup`
+ (`classes/serialization/schema_syntaxes.py:26-29`).
+- **3.** Les listes de repli `FALLBACK_SYNTAXES`
+ (`syntax_constants.py:126-128`), pour les noms que le schéma ne connaît
+ pas : les attributs du rootDSE, que `[MS-ADDM]` 2.3.4 laisse à
+ l'implémentation, et tous les attributs tant que le schéma n'a pu être lu.
+- **4.** `UnicodeString`.
 
-Signalons également que `SYNTAX_GUID` et `SYNTAX_OCTET_STRING` partagent la
-**même valeur littérale** `1.3.6.1.4.1.1466.115.121.1.40`
-(`syntax_constants.py:4,12`) : ce sont deux noms du même bucket.
-
-## Table des surcharges `NAME_OVERRIDES`
-
-Source : `src/serialization/syntax_constants.py:119-132`.
-
-| Attribut | Bucket réel | `LdapSyntax` forcé |
+| Attribut | Syntaxe dans le schéma | `LdapSyntax` forcé |
 |---|---|---|
-| `objectSid` | binaire | `SidString` |
-| `sIDHistory` | binaire | `SidString` |
-| `tokenGroups` | binaire | `SidString` |
-| `tokenGroupsGlobalAndUniversal` | binaire | `SidString` |
-| `tokenGroupsNoGCAcceptable` | binaire | `SidString` |
-| `mS-DS-CreatorSID` | binaire | `SidString` |
-| `nTSecurityDescriptor` | binaire | `NTSecurityDescriptor` |
-| `msDS-AllowedToActOnBehalfOfOtherIdentity` | binaire | `NTSecurityDescriptor` |
-| `objectClass` | repli | `ObjectIdentifier` |
-| `supportedControl` | repli | `ObjectIdentifier` |
-| `supportedCapabilities` | repli | `ObjectIdentifier` |
-| `supportedExtension` | repli | `ObjectIdentifier` |
+| `objectSid` | `SidString` | `SidString` |
+| `sIDHistory` | `SidString` | `SidString` |
+| `tokenGroups` | `SidString` | `SidString` |
+| `tokenGroupsGlobalAndUniversal` | `SidString` | `SidString` |
+| `tokenGroupsNoGCAcceptable` | `SidString` | `SidString` |
+| `mS-DS-CreatorSID` | `SidString` | `SidString` |
+| `nTSecurityDescriptor` | `NTSecurityDescriptor` | `NTSecurityDescriptor` |
+| `msDS-AllowedToActOnBehalfOfOtherIdentity` | `NTSecurityDescriptor` | `NTSecurityDescriptor` |
+| `objectClass` | `ObjectIdentifier` | `ObjectIdentifier` |
+| `supportedControl` | absent (rootDSE) | `ObjectIdentifier` |
+| `supportedCapabilities` | absent (rootDSE) | `ObjectIdentifier` |
+| `supportedExtension` | absent (rootDSE) | `ObjectIdentifier` |
 
-## L'ordre d'ensemencement compte
+Les surcharges concordent toutes avec le schéma de Samba 4.22 ; elles gardent
+leur rôle quand le schéma ne peut être lu, et pour le rootDSE.
 
-`SyntaxRegistry.__init__` (`classes/serialization/syntaxes.py:29-34`) sème les
-buckets dans cet ordre : entiers, grands entiers, binaires, temps généralisés,
-booléens, DN. Le dictionnaire est indexé en minuscules et **le dernier semé
-gagne**. Deux attributs figurent dans deux listes :
-
-- `msds-keyversionnumber` apparaît dans `LARGE_INTEGER_ATTRIBUTES`
- (`syntax_constants.py:54`) **et** dans `DN_ATTRIBUTES` (`:44`). `DN_ATTRIBUTES`
- étant semé en dernier, l'attribut sort étiqueté `DSDNString` alors que le
- schéma AD en fait un entier. Écart non corrigé, sans symptôme observé.
-- `objectClassCategory` figure dans `BOOLEAN_ATTRIBUTES`
- (`syntax_constants.py:36`) alors que le schéma AD en fait une énumération
- entière ; il sort donc en `TRUE`/`FALSE`. Cet attribut n'est retourné que par
- le handler de schéma.
+Jusqu'à la version 1.0.5 incluse, les listes étaient la **seule** source : un
+attribut absent des listes sortait en `UnicodeString`, ce qui valait pour la
+plupart des booléens (`isCriticalSystemObject`,
+`msDS-ExpirePasswordsOnSmartCardOnlyAccounts`, …). Les listes avaient aussi
+leurs propres erreurs, corrigées avec elles : `msds-keyversionnumber`, semé à la
+fois en grand entier et en DN, sortait en `DSDNString` (le schéma en fait un
+`Integer`) ; `objectClassCategory` sortait en `Boolean` (le schéma en fait une
+`Enumeration`) ; `wellKnownObjects` sortait en `DSDNString` (le schéma en fait
+un `DNBinary`).
 
 ## Le codec de valeurs
 
-`ValueCodec.encode_to_xsd` (`classes/serialization/value_codec.py:32-47`)
+`ValueCodec.encode_to_xsd` (`classes/serialization/value_codec.py:29-44`)
 enchaîne :
 
 - **1.** Déballage d'un `ldb.MessageElement` en `bytes` (première valeur) —
  garde-fou contre le `__str__` qui retourne `None` documenté en
  `documentation/06-depannage.md` §4.
 - **2.** Valeur `None` → `(xsd:string, "")`.
-- **3.** Répartition par OID : booléen, temps généralisé, entier/grand entier,
- binaire, sinon chaîne.
+- **3.** Répartition par nom de syntaxe : `Boolean`, les deux syntaxes de
+ temps, les trois syntaxes entières (`Integer`, `LargeInteger`,
+ `Enumeration`), les quatre syntaxes binaires, sinon chaîne.
 
 | Chemin | Fonction | Sortie |
 |---|---|---|
 | Booléen | `encode_boolean`, `src/serialization/value_special.py:8-11` | `TRUE` ou `FALSE`, jamais `true`/`1` |
-| Temps généralisé | `encode_generalized_time`, `value_special.py:15-17` | chaîne native `YYYYMMDDHHMMSS.0Z` inchangée |
-| Entier | `_encode_integer`, `value_codec.py:50-56` | décimal ASCII ; `0` si les octets ne décodent pas |
-| Binaire | `_encode_binary`, `value_codec.py:59-62` | `base64` du binaire brut |
-| Chaîne | `_encode_string`, `value_codec.py:65-74` | UTF-8 échappé, **repli base64** |
+| Temps | `encode_generalized_time`, `value_special.py:15-17` | chaîne native `YYYYMMDDHHMMSS.0Z` inchangée |
+| Entier | `_encode_integer`, `value_codec.py:47-53` | décimal ASCII ; `0` si les octets ne décodent pas |
+| Binaire | `_encode_binary`, `value_codec.py:56-59` | `base64` du binaire brut |
+| Chaîne | `_encode_string`, `value_codec.py:62-71` | UTF-8 échappé, **repli base64** |
 
 Deux détails ne sont pas anodins. `encode_boolean` (`value_special.py:10`)
 admet les trois jetons `TRUE`, `1` et `YES` en entrée et normalise toujours la
-sortie sur `TRUE`/`FALSE`. `_encode_binary` (`value_codec.py:62`) a un repli non
-évident : une valeur du bucket binaire qui n'est pas de type `bytes` repart en
+sortie sur `TRUE`/`FALSE`. `_encode_binary` (`value_codec.py:59`) a un repli non
+évident : une valeur de syntaxe binaire qui n'est pas de type `bytes` repart en
 `xsd:string`, alors que le `LdapSyntax` annoncera `OctetString` ou `SidString`
 — incohérence théorique, jamais observée, LDB rendant toujours des `bytes`.
 
 Le repli base64 du chemin chaîne mérite une explication : il se déclenche sur
 des octets non décodables en UTF-8, ou sur un texte contenant un caractère de
-contrôle interdit par XML 1.0. Le motif `_CTRL` (`value_codec.py:21`) couvre
+contrôle interdit par XML 1.0. Le motif `_CTRL` (`value_codec.py:18`) couvre
 `\x00-\x08`, `\x0b`, `\x0c` et `\x0e-\x1f` — il préserve donc délibérément
-tabulation, `LF` et `CR`. Sans ce garde-fou, un attribut binaire non déclaré
-dans `BINARY_ATTRIBUTES` produirait un XML invalide, rejeté par le client.
+tabulation, `LF` et `CR`. Sans ce garde-fou, une valeur binaire d'un attribut
+de syntaxe chaîne produirait un XML invalide, rejeté par le client.
+
+Une fois rendue, chaque valeur traverse l'encodeur WCF, qui la transporte
+désormais **à l'identique** : `TRUE` reste `TRUE` (voir le chapitre WCF,
+« Choix du record de texte »). Jusqu'à la version 1.0.5, il devenait `true`.
 
 ## Attributs spéciaux et constructés
 
-| Attribut | Traitement | Encodage sur le fil |
+Les attributs constructés ont eux aussi leur objet `attributeSchema` : leur
+syntaxe vient du schéma comme les autres.
+
+| Attribut | Syntaxe (source) | Encodage sur le fil |
 |---|---|---|
-| `objectSid` | bucket binaire + surcharge nom | `SidString` / `base64Binary` du SID brut |
-| `objectGUID` | bucket binaire | `OctetString` / `base64Binary` des 16 octets |
+| `objectSid` | `SidString` (surcharge, schéma) | `base64Binary` du SID brut |
+| `objectGUID` | `OctetString` (schéma) | `base64Binary` des 16 octets |
 | `objectReferenceProperty` | synthétique `ad:`, `UUID(bytes_le=…)` | pas de `LdapSyntax` / `xsd:string` canonique |
-| `nTSecurityDescriptor` | bucket binaire + surcharge | `NTSecurityDescriptor` / `base64Binary` brut, jamais SDDL |
-| `userAccountControl` | `INTEGER_ATTRIBUTES` | `Integer` / `xsd:string` décimal |
-| `pwdLastSet` | `LARGE_INTEGER_ATTRIBUTES` | `LargeInteger` / `xsd:string`, intervalles FILETIME |
-| `accountExpires` | `LARGE_INTEGER_ATTRIBUTES` | idem ; `0` et `9223372036854775807` = jamais |
-| `lastLogonTimestamp` | `LARGE_INTEGER_ATTRIBUTES` | idem |
-| `badPasswordTime`, `lockoutTime` | `LARGE_INTEGER_ATTRIBUTES` | idem |
-| `whenCreated`, `whenChanged` | `GENERALIZED_TIME_ATTRIBUTES` | `GeneralizedTimeString` / `xsd:string` |
-| `canonicalName` | constructé, demandé explicitement à LDB | repli `UnicodeString` / `xsd:string` |
-| `tokenGroups` | constructé + bucket binaire + surcharge | `SidString` / `base64Binary`, multivalué |
-| `primaryGroupToken` | constructé + `INTEGER_ATTRIBUTES` | `Integer` / `xsd:string` |
-| `msDS-User-Account-Control-Computed` | constructé + `INTEGER_ATTRIBUTES` | `Integer` / `xsd:string` |
-| `msDS-UserPasswordExpiryTimeComputed` | constructé + `LARGE_INTEGER_ATTRIBUTES` | `LargeInteger` / `xsd:string` |
-| `msDS-Behavior-Version` | `INTEGER_ATTRIBUTES` | `Integer` / `xsd:string` |
-| `msDS-PortLDAP`, `msDS-PortSSL` | `INTEGER_ATTRIBUTES` + injection RootDSE | `Integer` / `xsd:string` |
-| `msDS-PrincipalName` | constructé, aucun bucket | `UnicodeString` / `xsd:string` |
-| `unicodePwd` | bucket binaire, jamais lu en pratique | écriture seule, voir §mots de passe |
+| `nTSecurityDescriptor` | `NTSecurityDescriptor` (surcharge, schéma) | `base64Binary` brut, jamais SDDL |
+| `userAccountControl` | `Integer` (schéma) | `xsd:string` décimal |
+| `pwdLastSet` | `LargeInteger` (schéma) | `xsd:string`, intervalles FILETIME |
+| `accountExpires` | `LargeInteger` (schéma) | idem ; `0` et `9223372036854775807` = jamais |
+| `lastLogonTimestamp` | `LargeInteger` (schéma) | idem |
+| `badPasswordTime`, `lockoutTime` | `LargeInteger` (schéma) | idem |
+| `whenCreated`, `whenChanged` | `GeneralizedTimeString` (schéma) | `xsd:string` |
+| `isCriticalSystemObject` | `Boolean` (schéma) | `xsd:string`, `TRUE`/`FALSE` |
+| `canonicalName` | `UnicodeString` (schéma), constructé | `xsd:string` |
+| `tokenGroups` | `SidString` (surcharge, schéma), constructé | `base64Binary`, multivalué |
+| `primaryGroupToken` | `Integer` (schéma), constructé | `xsd:string` |
+| `msDS-User-Account-Control-Computed` | `Integer` (schéma), constructé | `xsd:string` |
+| `msDS-UserPasswordExpiryTimeComputed` | `LargeInteger` (schéma), constructé | `xsd:string` |
+| `msDS-Behavior-Version` | `Integer` (schéma) | `xsd:string` |
+| `msDS-PortLDAP`, `msDS-PortSSL` | `Integer` (repli : rootDSE seulement) | `xsd:string` |
+| `msDS-PrincipalName` | `UnicodeString` (schéma), constructé | `xsd:string` |
+| `unicodePwd` | `OctetString` (schéma), jamais lu en pratique | écriture seule, voir §mots de passe |
 
 Les **attributs constructés** (`classes/serialization/constructed_attrs.py:3-21`)
 posent un problème propre : LDB ne les calcule que s'ils sont **nommés
@@ -845,32 +850,41 @@ Elles emploient la sérialisation par contrat de données de WCF, reproduite par
 (`ca_elements.py:6,19-26`), chaque item étant un `<sera:string>`. Un tableau
 `null` et un tableau vide sont deux choses distinctes sur le fil.
 
-## La découverte dynamique des syntaxes n'est pas branchée
+## Lecture du schéma, une fois par processus
 
-Deux mécanismes de découverte existent dans l'arbre mais ne participent pas au
-rendu d'un `Get` ou d'un `Pull` :
+`SchemaSyntaxes` (`classes/serialization/schema_syntaxes.py:14-45`) tient le
+nom de syntaxe de chaque attribut du schéma. `ServiceContext` en garde une
+seule instance par processus (`classes/server/service_context.py:23`), et
+chaque handler la passe à son `SyntaxRegistry` avec son propre `SambaDB`
+(`classes/handlers/base.py:26-27`). Le processus étant un fils du
+`ForkingTCPServer`, la lecture a lieu une fois par connexion :
 
-- `SyntaxCache` (`classes/serialization/syntax_cache.py`) lit
- `(objectClass=attributeSchema)` et enregistre `lDAPDisplayName →
- attributeSyntax`. Il n'est instancié que par
- `ServiceContext.syntax_cache_for` (`classes/server/service_context.py:28-35`),
- fonction **qu'aucun handler n'appelle**. Vérifié par recherche sur l'ensemble
- du dépôt.
-- `SchemaHandler._register_syntax_for` (`classes/handlers/schema.py:57-63`)
- enregistre `lDAPDisplayName → attributeID`, c'est-à-dire l'OID **du type
- d'attribut**, pas celui de sa syntaxe — le contraire de ce que fait
- `SyntaxCache._register_one` (`syntax_cache.py:48-55`), qui lit bien
- `attributeSyntax`. Comme chaque handler instancie son propre `SyntaxRegistry`
- (`classes/handlers/base.py:22`), cet enregistrement reste confiné au
- `SchemaHandler` et ne contamine pas les réponses `Get`. À l'intérieur du
- `SchemaHandler` lui-même, en revanche, il fait sortir chaque attribut de
- schéma étiqueté selon un OID qui n'appartient à aucun bucket connu, donc en
- `UnicodeString` par défaut.
+- **rien n'est lu** à la construction des handlers ; la première demande de
+ syntaxe déclenche la lecture ;
+- la lecture passe par le `SambaDB` du handler qui demande, ouvert
+ paresseusement dans ce processus et sous l'identité de l'appelant
+ (`CLAUDE.md` §5) — `SchemaSyntaxes` ne garde aucune connexion ;
+- une recherche à un niveau, `(objectClass=attributeSchema)` sous le contexte
+ de nommage du schéma, ne demande que `lDAPDisplayName`, `attributeSyntax`,
+ `oMSyntax` et `oMObjectClass` (`src/directory/schema_syntax_reader.py:13-22`) ;
+ un objet incomplet, ou dont la combinaison n'est pas dans la table, est
+ ignoré et son attribut retombe sur le repli ;
+- le résultat est gardé une heure (`DEFAULT_TTL_SECONDS`) ;
+- un échec de lecture est journalisé
+ (`[SCHEMA] attribute syntaxes unreadable, using the fixed lists: …`), garde
+ ce qui avait été lu, et n'est retenté qu'à l'expiration de l'heure.
 
-Conséquence pratique : les syntaxes émises proviennent **exclusivement** des
-tables statiques de `syntax_constants.py`. Un attribut d'extension de schéma
-inconnu de ces tables sortira en `UnicodeString`/`xsd:string`, ou en base64 par
-le repli de `_encode_string` si sa valeur n'est pas du texte propre.
+Mesure faite sur le contrôleur du laboratoire, par `ldbsearch` à travers LDAP
+avec Kerberos : la même recherche rend 1 499 objets en 0,73 s, dont environ
+0,22 s de coût fixe de connexion. En local, à travers `SamDB`, la lecture
+évite le réseau et l'encodage LDAP ; elle **n'a pas été mesurée**.
+
+Le `SchemaHandler` enregistrait autrefois `lDAPDisplayName → attributeID`
+(l'OID du type d'attribut, pas de sa syntaxe) dans le registre de son propre
+handler, si bien que les attributs de schéma qu'il rendait sortaient en
+`UnicodeString`. Cet enregistrement a disparu : le registre connaît le schéma.
+`SyntaxCache` et `ServiceContext.syntax_cache_for`, qu'aucun handler
+n'appelait, ont été remplacés par `SchemaSyntaxes`.
 
 ---
 
@@ -1610,7 +1624,7 @@ prêtes à l'emploi, adossées aux constantes de `src/faults/fault_codes.py:6-24
 `InvalidEnumerationContext`, `InvalidExpirationTime`, `TimedOut`…). **Aucun
 handler ne les appelle** — recherche exhaustive : zéro site d'appel pour
 `typed_faults.` comme pour `TypedFaults.`, alors que `BaseHandler` les expose
-(`base.py:28`). C'est une réserve de conformité inutilisée, et l'essentiel des
+(`base.py:33`). C'est une réserve de conformité inutilisée, et l'essentiel des
 écarts listés en fin de chapitre tient à cette non-levée.
 
 ---
@@ -1683,15 +1697,15 @@ Deux chemins secondaires complètent la carte :
  propre : le client reçoit un `EnumerateResponse` ;
 - une action dont le dernier segment vaut `Schema` atteint `SchemaHandler`, qui
  cherche `(|(objectClass=attributeSchema)(objectClass=classSchema))`
- (`schema.py:48-55`) en `SCOPE_ONELEVEL` sous le contexte de schéma — ou en
+ (`schema.py:51-58`) en `SCOPE_ONELEVEL` sous le contexte de schéma — ou en
  `SCOPE_BASE` si un `objectReferenceProperty` est fourni — et répond un
  `<addata:SchemaResponse>` contenant un
- `<addata:schemaObject DistinguishedName="…">` par objet (`schema.py:65-76`),
+ `<addata:schemaObject DistinguishedName="…">` par objet (`schema.py:61-72`),
  sous l'action
  `http://schemas.microsoft.com/2008/1/ActiveDirectory/SchemaResponse`. Cette
  forme est **propriétaire à ce dépôt** : ni [MS-ADDM] ni le code de référence
  de référence n'en décrivent l'équivalent. Les résultats sont mémorisés par
- `SchemaCache` sous la clé `{schema_dn}::{objectReference}` (`schema.py:24-29`).
+ `SchemaCache` sous la clé `{schema_dn}::{objectReference}` (`schema.py:27-32`).
 
 ## Synthèse des écarts connus
 

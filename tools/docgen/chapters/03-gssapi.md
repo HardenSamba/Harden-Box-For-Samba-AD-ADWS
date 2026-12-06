@@ -976,7 +976,7 @@ complétait ce repli par un `session_info or system_session()`. Les deux ont
 | Injection dispatcher | `connection.py:77` | idem |
 | Stockage | `dispatcher.py:21-26` | idem |
 | Registre de handlers | `handler_registry.py:11-13` | idem |
-| Handler de base | `base.py:19-21` | idem |
+| Handler de base | `base.py:23-25` | idem |
 | Ouverture LDB | `samba_db.py:39-49` | `SamDB(lp=lp, session_info=...)` |
 
 Sans `session_info`, `SambaDB._open` refuse d'ouvrir l'annuaire et lève
@@ -995,13 +995,13 @@ pour une amorce fonctionnelle. `LdapSessionPool.acquire`
 (`ldap_session_pool.py:28-50`) indexe bien ses `SambaDB` par
 `(owner_sid, instance)` et accepte un `session_info` par appelant, ce qui montre
 l'intention d'un jour porter l'identité réelle. Mais l'objet n'est
-qu'**instancié** (`classes/server/service_context.py:18`) : une recherche sur
+qu'**instancié** (`classes/server/service_context.py:22`) : une recherche sur
 `session_pool` dans tout le dépôt ne retourne que cette instanciation et
 l'import qui la précède. Aucun handler n'appelle `acquire`, `release` ni
 `get`. Le chemin de requête réel reste celui du tableau ci-dessus, c'est-à-dire
-le `SambaDB` créé directement par `BaseHandler.__init__` (`base.py:21`). À cela
+le `SambaDB` créé directement par `BaseHandler.__init__` (`base.py:25`). À cela
 s'ajoute que le serveur est en `ForkingTCPServer` (`server.py:21`) : le
-singleton `ServiceContext` (`service_context.py:21-26`) est reconstruit dans
+singleton `ServiceContext` (`service_context.py:26-31`) est reconstruit dans
 chaque processus fils, donc un pool de connexions inter-clients ne pourrait de
 toute façon pas fonctionner sous cette forme.
 

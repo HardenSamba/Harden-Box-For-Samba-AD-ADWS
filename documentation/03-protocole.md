@@ -107,16 +107,41 @@ Instead of `<a>b</a>`, there is a sequence of typed **records**. Simplified exam
 | `0x06 'b'` | short text "b" |
 | `0x01` | `>` then an implicit `</a>` (EndElement) |
 
-Each primitive type has its own record:
+Text is carried by **text records** ([MS-NBFX] 2.2.3; Microsoft now publishes the
+specification as [MC-NBFX], same section numbers). A typed text record
+stands for fixed characters, not for a value: `TrueText` is the characters
+`true`, `Int16Text` the canonical decimal of its value, `UuidText` a GUID in
+lowercase hex, `DateTimeText` a date written the way 2.2.3.12 prescribes. A
+reader rebuilds those characters, and only those. The encoder
+(`src/nbfx/typed_text.py`) therefore uses a typed record **only when the
+characters it stands for are exactly the text**, and a character record
+otherwise, so that no text changes on its way to the client:
 
-| XSD type | Record |
-|---|---|
-| `xsd:int` | `Int32TextRecord` (0x88) |
-| `xsd:long` | `Int64TextRecord` (0x8a) |
-| `xsd:dateTime` | `DatetimeTextRecord` (0x96) |
-| `xsd:string` | `Chars8TextRecord` / `Chars16TextRecord` (0x98 / 0x9a) |
-| `xsd:base64Binary` | `Bytes8TextRecord` (0x9e) |
-| `xsd:guid` | `GuidTextRecord` (0xb0) |
+| Text | Record | Stays characters |
+|---|---|---|
+| `0`, `1`, `true`, `false` | `ZeroText`, `OneText`, `TrueText`, `FalseText` | `TRUE`, `False` |
+| a canonical integer: `512`, `-1` | `Int8/16/32/64Text`, `UInt64Text` (the smallest that holds it) | `01234`, `+5`, `-0`, out of 64-bit range |
+| `urn:uuid:` and a lowercase GUID; a lowercase GUID | `UniqueIdText`; `UuidText` | uppercase, braces |
+| padded base64 that re-encodes identically | `Bytes8/16/32Text` | `ab==` (it re-encodes `aQ==`) |
+| `yyyy-MM-dd`, or a time with no trailing zero in its fraction, optionally `Z` | `DateTimeText`, TZ 0 or 1 | `…T00:00:00Z` (it stands for the bare date), `….000Z`, any explicit offset (TZ 2 stands for the reader's own offset) |
+| a static dictionary string; a lowercase letter, `:` and a dictionary string | `DictionaryText`; `QNameDictionaryText` | an uppercase prefix |
+| anything else | `UnicodeChars8/16/32Text` | |
+
+No `FloatText`, `DoubleText` or `DecimalText` is written: 2.2.3.10 asks for
+"the least number of digits that exactly reproduces the IEEE representation",
+yet its own example renders `2.7182818284590451`, which is not that, so the
+characters a reader rebuilds from a double are not settled by the
+specification (our reading). A number with a fraction travels as characters.
+
+Whitespace standing alone between elements is not content and is not written.
+Every other text, and every attribute value, is written exactly, leading and
+trailing spaces included.
+
+In samba-adws 1.0.5 and earlier the encoder chose a record from what a text looked
+like, and the values changed on the way to every client, the Windows module
+included: `TRUE` arrived `true`, `01234` `1234`, `1.50` `1.5`, an uppercase GUID
+in lowercase, `ab==` as `aQ==`, and a text such as `INFOS` failed the whole
+response. See [06-depannage.md](06-depannage.md#14-a-value-reads-back-altered).
 
 The **dictionary** shortens things further: the well-known Microsoft strings (`MessageID`, `Action`, `s:Body`, …) are encoded on 1 byte through the static table (`src/wcf/dictionary.py`). The per-session negotiated dynamic dictionary (MS-NBFSE) is not implemented: only the static table is used.
 
@@ -124,6 +149,9 @@ In the code:
 
 - **Encode** (XML → records): `src/wcf/xml2records.py` + `src/wcf/html_parser.py` (SAX parser feeding the records).
 - **Decode** (records → XML): `src/wcf/records/` (one module per record category) + `src/wcf/datatypes.py`.
+  `DateTimeText` decodes as 2.2.3.12 says (`src/nbfx/datetime_text.py`): `Z` for
+  TZ 1, the local offset for TZ 2, a bare date at midnight, no trailing zero in
+  the fraction. It used to drop the zone and keep six fraction digits.
 
 ## SOAP envelope
 
