@@ -644,7 +644,7 @@ were altered the same way.
 
 ### Fix
 
-From the version after 1.0.5, `src/nbfx/typed_text.py` uses a typed record
+From samba-adws 1.0.6, `src/nbfx/typed_text.py` uses a typed record
 only when the characters it stands for are exactly the text, and a character
 record otherwise; it never raises. The rules are in
 [03-protocole.md](03-protocole.md#wcf-binary-xml-ms-nbfx).
@@ -674,7 +674,7 @@ value by the `LdapSyntax` it is given. The lists also had errors of their own:
 
 ### Fix
 
-From the version after 1.0.5 the syntax comes from the schema: `attributeSyntax`,
+From samba-adws 1.0.6 the syntax comes from the schema: `attributeSyntax`,
 `oMSyntax` and `oMObjectClass` of the `attributeSchema` object, named as
 [MS-ADDM] 2.3.4 names it ([04-handlers.md](04-handlers.md#ldapsyntax-attribute--enumeration-name-never-an-oid)).
 If every attribute suddenly comes back `UnicodeString` again, look for the
