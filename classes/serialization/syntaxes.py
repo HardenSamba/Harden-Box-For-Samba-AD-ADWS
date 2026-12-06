@@ -1,53 +1,40 @@
-from typing import Dict, Tuple
+from typing import TYPE_CHECKING, Any, Optional
 
 from src.serialization.syntax_constants import (
-    BINARY_ATTRIBUTES,
-    BOOLEAN_ATTRIBUTES,
-    DN_ATTRIBUTES,
-    GENERALIZED_TIME_ATTRIBUTES,
-    INTEGER_ATTRIBUTES,
-    LARGE_INTEGER_ATTRIBUTES,
+    FALLBACK_SYNTAXES,
     NAME_OVERRIDES,
-    SYNTAX_BOOLEAN,
-    SYNTAX_DIRECTORY_STRING,
-    SYNTAX_DN,
-    SYNTAX_GENERALIZED_TIME,
-    SYNTAX_INTEGER,
-    SYNTAX_LARGE_INTEGER,
-    SYNTAX_NAME_BY_OID,
     SYNTAX_NAME_UNICODE,
-    SYNTAX_OCTET_STRING,
-    XSD_STRING,
-    XSI_TYPE_BY_OID,
 )
 
+if TYPE_CHECKING:
+    from classes.serialization.schema_syntaxes import SchemaSyntaxes
 
+
+# Names each attribute's [MS-ADDM] 2.3.4 syntax: the fixed overrides first,
+# then the schema, then the fallback lists, then UnicodeString.
 class SyntaxRegistry:
 
-    def __init__(self) -> None:
-        self._cache: Dict[str, str] = {}
-        self._seed(INTEGER_ATTRIBUTES, SYNTAX_INTEGER)
-        self._seed(LARGE_INTEGER_ATTRIBUTES, SYNTAX_LARGE_INTEGER)
-        self._seed(BINARY_ATTRIBUTES, SYNTAX_OCTET_STRING)
-        self._seed(GENERALIZED_TIME_ATTRIBUTES, SYNTAX_GENERALIZED_TIME)
-        self._seed(BOOLEAN_ATTRIBUTES, SYNTAX_BOOLEAN)
-        self._seed(DN_ATTRIBUTES, SYNTAX_DN)
+    # Takes the per-process schema syntaxes and the directory to read them
+    # through; without both, only the overrides and the fallback lists apply.
+    def __init__(self, schema: Optional["SchemaSyntaxes"] = None,
+                 directory: Any = None) -> None:
+        self.schema = schema
+        self.directory = directory
 
-    def _seed(self, names: Tuple[str, ...], oid: str) -> None:
-        for name in names:
-            self._cache[name.lower()] = oid
-
-    def syntax_for(self, attr_name: str) -> str:
-        return self._cache.get(attr_name.lower(), SYNTAX_DIRECTORY_STRING)
-
-    def xsi_type_for(self, attr_name: str) -> str:
-        return XSI_TYPE_BY_OID.get(self.syntax_for(attr_name), XSD_STRING)
-
+    # The LdapSyntax token of the attribute, which also decides how its
+    # values are written.
     def ldap_syntax_name_for(self, attr_name: str) -> str:
-        override = NAME_OVERRIDES.get(attr_name.lower())
+        lowered = attr_name.lower()
+        override = NAME_OVERRIDES.get(lowered)
         if override is not None:
             return override
-        return SYNTAX_NAME_BY_OID.get(self.syntax_for(attr_name), SYNTAX_NAME_UNICODE)
+        from_schema = self._from_schema(lowered)
+        if from_schema is not None:
+            return from_schema
+        return FALLBACK_SYNTAXES.get(lowered, SYNTAX_NAME_UNICODE)
 
-    def register(self, attr_name: str, oid: str) -> None:
-        self._cache[attr_name.lower()] = oid
+    # The syntax the schema gives the attribute, when there is a schema to ask.
+    def _from_schema(self, lowered: str) -> Optional[str]:
+        if self.schema is None or self.directory is None:
+            return None
+        return self.schema.lookup(lowered, self.directory)

@@ -20,6 +20,8 @@ Errors actually encountered in real runs, with their causes and their fixes.
 | A pipeline over more than 256 objects stops with `Invalid or expired enumeration context` | [§ Pipeline past 256 objects](#13-a-pipeline-stops-after-about-256-objects) |
 | A connection drops with no fault, log says `[LIMIT]` | [§ Announced size](#10-a-connection-is-closed-on-the-announced-size) |
 | `New-ADComputer` / ADAC *New Computer* → `Failed to parse request XML: not well-formed (invalid token)`, object created but disabled | [§ Characters XML cannot carry](#11-failed-to-parse-request-xml-not-well-formed-invalid-token) |
+| A value reads back changed (`TRUE` → `true`, `01234` → `1234`, GUID in lowercase), or a read fails with `could not convert string to float` | [§ Value altered](#14-a-value-reads-back-altered) |
+| A Boolean attribute (`isCriticalSystemObject`, …) reads as the string `TRUE` | [§ Boolean as a string](#15-a-boolean-attribute-reads-as-a-string) |
 
 ---
 
@@ -605,6 +607,82 @@ One line per evicted context. samba-adws 1.0.5 and later log `contexts open, evi
 ### Fix
 
 Upgrade samba-adws to 1.0.5 or later. Until then, read the search to its end before the pipeline starts, so that its context is no longer needed when the lookups begin: `(Get-ADUser -Filter *) | Set-ADUser -Description …`, or assign the search to a variable first.
+
+---
+
+## 14. A value reads back altered
+
+### Symptom
+
+A value written exactly, and stored exactly (an `ldbsearch` on the DC shows
+it), reads back different through ADWS, from the Windows module and from
+SambaAD alike. Observed against samba-adws 1.0.5 on a test user's
+`description`:
+
+| Written | Read back |
+|---|---|
+| `TRUE` | `true` |
+| `False` | `false` |
+| `01234` | `1234` |
+| `1.50` | `1.5` |
+| `21E83F9B-FB59-4B37-B2AE-3D349AE48417` | the same GUID in lowercase |
+| `ab==` | `aQ==` |
+| `INFOS` | nothing: the whole read fails with the fault `could not convert string to float: 'INFOS'` |
+
+### Cause
+
+The WCF encoder (`src/wcf/xml2records.py`) chose the binary record for each
+text from what the text looked like: `true`/`false` in any case became
+`TrueText`/`FalseText`, digits an integer or `DoubleText`, anything
+base64-shaped a `Bytes` record, a GUID a `UuidText`. A typed record stands
+for fixed characters ([MS-NBFX] 2.2.3), so the client rebuilt `true`, the
+canonical decimal, the lowercase GUID, the canonical base64. The `DoubleText`
+test had an operator-precedence bug, `^-?(INF)|(NaN)|(\d+(\.\d+)?)$`, that
+matched any text starting with `INF`, and `float()` then raised. The Python
+client (`samba_adws`) encodes its requests with the same code, so its writes
+were altered the same way.
+
+### Fix
+
+From the version after 1.0.5, `src/nbfx/typed_text.py` uses a typed record
+only when the characters it stands for are exactly the text, and a character
+record otherwise; it never raises. The rules are in
+[03-protocole.md](03-protocole.md#wcf-binary-xml-ms-nbfx).
+`tests/unit/test_wcf_value_fidelity.py` sends each case above, and the
+protocol values (MessageID, numbers, booleans, base64, dateTime), through the
+encoder and back through the record parser.
+
+---
+
+## 15. A Boolean attribute reads as a string
+
+### Symptom
+
+`Get-ADObject -Properties isCriticalSystemObject` returns the string `TRUE`
+instead of the Boolean `True`; the same for
+`msDS-ExpirePasswordsOnSmartCardOnlyAccounts` and most other Booleans. The
+response carries `LdapSyntax="UnicodeString"` for them.
+
+### Cause
+
+In samba-adws 1.0.5 and earlier the `LdapSyntax` came from fixed lists of
+attribute names (`src/serialization/syntax_constants.py`). A Boolean not on the
+`BOOLEAN_ATTRIBUTES` list was sent as `UnicodeString`, and a client converts a
+value by the `LdapSyntax` it is given. The lists also had errors of their own:
+`objectClassCategory` (an Enumeration) went out as a Boolean,
+`msDS-KeyVersionNumber` (an Integer) as a DN.
+
+### Fix
+
+From the version after 1.0.5 the syntax comes from the schema: `attributeSyntax`,
+`oMSyntax` and `oMObjectClass` of the `attributeSchema` object, named as
+[MS-ADDM] 2.3.4 names it ([04-handlers.md](04-handlers.md#ldapsyntax-attribute--enumeration-name-never-an-oid)).
+If every attribute suddenly comes back `UnicodeString` again, look for the
+warning that the schema could not be read:
+
+```bash
+sudo journalctl -u samba-adws --no-pager | grep '\[SCHEMA\] attribute syntaxes unreadable'
+```
 
 ---
 

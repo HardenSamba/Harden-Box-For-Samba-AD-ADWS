@@ -274,7 +274,7 @@ Deux repères mnémotechniques pour lire un dump à l'oeil nu : `0x56` est
 
 ## Règles de choix appliquées par l'encodeur du projet
 
-`XMLParser._parse_tag` (`src/wcf/xml2records.py:75`) applique l'arbre de décision
+`XMLParser._parse_tag` (`src/wcf/xml2records.py:39`) applique l'arbre de décision
 suivant, dans cet ordre :
 
 - nom qualifié avec préfixe **d'une seule lettre** :
@@ -287,7 +287,7 @@ suivant, dans cet ordre :
  - dans le dictionnaire → `ShortDictionaryElementRecord` ;
  - sinon → `ShortElementRecord`.
 
-`XMLParser._parse_attr` (`src/wcf/xml2records.py:183`) suit la même logique, avec une
+`XMLParser._parse_attr` (`src/wcf/xml2records.py:88`) suit la même logique, avec une
 branche dédiée aux déclarations : `xmlns:x` donne `DictionaryXmlnsAttributeRecord` ou
 `XmlnsAttributeRecord` selon que l'URI est indexée, `xmlns` nu donne les variantes
 `Short*`.
@@ -318,7 +318,7 @@ de texte (auquel cas c'est le bit *WithEndElement* qui a fait le travail).
 
 **`CommentRecord`** (`base.py:155`) porte un `Utf8String`. Le décodage fonctionne :
 `b'\x02\x05hello'` se relit `<!-- hello -->`. L'encodage est en revanche **hors
-d'atteinte** : `XMLParser.handle_comment` (`src/wcf/xml2records.py:274`) référence une
+d'atteinte** : `XMLParser.handle_comment` (`src/wcf/xml2records.py:179`) référence une
 variable `data` non définie et lèverait un `NameError`, mais la question ne se pose pas
 car le parseur Expat de `src/wcf/html_parser.py:27` n'enregistre que
 `StartElementHandler`, `EndElementHandler` et `CharacterDataHandler` : aucun
@@ -465,10 +465,11 @@ sur ces deux points le comportement est correct.
 > `<EndListTextRecord(type=0xA6)>`. Le XML texte intermédiaire est alors invalide au
 > sens de l'infoset attendu, et le nom de classe se retrouve interprété comme un
 > élément par `ET.fromstring`. Le défaut est **latent** : l'encodeur ne produit jamais
-> ces records — `_store_data` (`src/wcf/xml2records.py:109`) écarte explicitement les
-> `EmptyTextRecord` — et le module `ActiveDirectory` de PowerShell n'en émet pas non
-> plus dans les échanges observés sur ce dépôt. Il se réveillerait avec un client
-> utilisant les listes typées de `[MS-NBFX]`.
+> `StartList` ni `EndList`, et `EmptyText` seulement pour une valeur d'attribut vide —
+> `_store_data` (`src/wcf/xml2records.py:73`) l'écarte d'un contenu d'élément — et le
+> module `ActiveDirectory` de PowerShell n'en émet pas non plus dans les échanges
+> observés sur ce dépôt. Il se réveillerait avec un client utilisant les listes typées
+> de `[MS-NBFX]`, ou à la relecture par ce projet d'un attribut vide qu'il a émis.
 
 ## Correction du tableau de la documentation existante
 
@@ -491,27 +492,29 @@ puisque `Int8` consomme 1 octet de charge utile là où `Int32` en consomme 4.
 
 Le catalogue ci-dessus décrit ce que le **décodeur** sait lire. L'**encodeur** de ce
 projet, lui, n'emprunte qu'un sous-ensemble : recherche exhaustive des instanciations
-dans `src/wcf/xml2records.py`.
+dans `src/wcf/xml2records.py` et `src/nbfx/`. Un record typé n'est émis que si le texte
+qu'il restitue au décodage est exactement le texte d'origine (cf. « Choix du record de
+texte à l'encodage »).
 
 | Record | Lu | Émis | Déclencheur à l'encodage |
 |---|---|---|---|
-| `Zero`, `One` | oui | oui | texte `0` ou `1` |
-| `False`, `True` | oui | oui | `false` / `true`, insensible à la casse |
-| `Int8/16/32/64`, `UInt64` | oui | oui | `int_reg`, par plage de valeur |
-| `Double` | oui | oui | `float_reg` |
+| `Zero`, `One` | oui | oui | texte exactement `0` ou `1` |
+| `False`, `True` | oui | oui | texte exactement `false` / `true`, en minuscules |
+| `Int8/16/32/64`, `UInt64` | oui | oui | entier décimal canonique, par plage de valeur |
+| `Double` | oui | **non** | aucun : ses caractères au décodage ne sont pas garantis |
 | `Float` | oui | **non** | aucun |
 | `Decimal` | oui | **non** | aucun |
-| `Datetime` | oui | oui | `datetime_reg` |
+| `Datetime` | oui | oui | date, ou date-heure sans zone ou en `Z`, sous forme canonique |
 | `TimeSpan` | oui | **non** | aucun |
 | `Chars8/16/32` | oui | **non** | aucun |
-| `UnicodeChars8/16/32` | oui | oui | repli textuel |
-| `Bytes8/16/32` | oui | oui | heuristique base64 |
+| `UnicodeChars8/16/32` | oui | oui | repli : tout texte qu'aucun record typé ne restitue |
+| `Bytes8/16/32` | oui | oui | base64 canonique |
 | `Dictionary` | oui | oui | chaîne présente dans `inverted_dict` |
-| `UniqueId`, `Uuid` | oui | oui | `urn:uuid:` / GUID nu |
-| `QNameDictionary` | oui | oui | `x:` + nom de dictionnaire |
+| `UniqueId`, `Uuid` | oui | oui | `urn:uuid:` + GUID / GUID nu, en minuscules |
+| `QNameDictionary` | oui | oui | lettre minuscule + `:` + nom de dictionnaire |
 | `Bool` | oui | **non** | aucun (`true`/`false` passent par `TrueText`) |
 | `StartList`, `EndList` | oui | **non** | aucun |
-| `EmptyText` | oui | **non** | construit puis écarté (`xml2records.py:109`) |
+| `EmptyText` | oui | oui | valeur d'attribut vide ; écarté d'un contenu d'élément |
 | `Comment` | oui | **non** | aucun handler Expat de commentaire |
 | `Array` | oui | **non** | aucun |
 
@@ -534,16 +537,16 @@ lecture inverse (`text.py:575-576`) : `tz = data >> 62`,
 |---|---|---|
 | 0 | `Unspecified` | horodatage sans suffixe |
 | 1 | `Utc` | suffixe `Z` |
-| 2 | `Local` | décalage explicite `+hh:mm` / `-hh:mm` |
+| 2 | `Local` | jamais : il représente le décalage du décodeur, inconnu ici |
 | 3 | non utilisé | jamais produit |
 
-La détection du suffixe est faite par `_parse_datetime_to_ticks`
-(`src/wcf/xml2records.py:29`) : `Z` final donne `tz = 1` ; une chaîne d'au moins
-6 caractères dont le sixième en partant de la fin (`head[-6]`) est `+` ou `-` et dont
-le troisième en partant de la fin (`head[-3]`) est `:` donne `tz = 2` ; sinon
-`tz = 0` (`xml2records.py:32-37`). La conversion en ticks utilise la constante
-`_DOTNET_EPOCH_OFFSET_SECONDS = 62135596800` (`src/wcf/xml2records.py:26`), soit le
-nombre de secondes entre `0001-01-01` et l'époque Unix.
+La lecture du texte est faite par `datetime_ticks` (`src/nbfx/datetime_text.py:51-63`),
+selon le motif `DATETIME_PATTERN` (`datetime_text.py:14-15`) : une date, éventuellement
+une heure avec jusqu'à sept chiffres de fraction, éventuellement un `Z` final, qui donne
+`tz = 1` ; sans `Z`, `tz = 0`. Une date impossible (`2026-02-30`) ou un décalage
+explicite (`+02:00`) ne donne aucun record `DateTime` : le texte part en caractères. Les
+ticks sont comptés depuis `DOTNET_EPOCH`, `0001-01-01` (`datetime_text.py:7`), soit
+62135596800 secondes avant l'époque Unix.
 
 Exemple entièrement vérifié, `2026-08-07T10:00:00Z` :
 
@@ -559,26 +562,24 @@ octets emis : 96 00 90 B1 A4 6A F4 DE 48
               DatetimeTextRecord
 ```
 
-Trois bornes utiles, tirées des doctests du module : `0` tick vaut
-`0001-01-01T00:00:00` (`text.py:541`), `621355968000000000` ticks valent
-`1970-01-01T00:00:00` — donc l'époque Unix (`text.py:539`) — et la charge utile
-`FF 3F 37 F4 75 28 CA 2B`, soit `0x2BCA2875F4373FFF` en petit-boutiste, vaut
-`9999-12-31T23:59:59.999999` (`text.py:567`).
+Trois bornes utiles, tirées des doctests de `DatetimeTextRecord`
+(`src/wcf/records/text.py:552`) : `0` tick se rend `0001-01-01`,
+`621355968000000000` ticks se rendent `1970-01-01` — l'époque Unix, à minuit, donc sans
+heure — et la charge utile `FF 3F 37 F4 75 28 CA 2B`, soit `0x2BCA2875F4373FFF` en
+petit-boutiste, se rend `9999-12-31T23:59:59.9999999`.
 
-> **Écart vérifié.** `DatetimeTextRecord.__str__` (`text.py:537`) ignore
-> `self.tz` : il reconstruit la date à partir des seuls ticks et rend un ISO 8601 **sans
-> suffixe**. Une requête client portant `2026-08-07T10:00:00Z` est donc restituée
-> `2026-08-07T10:00:00` au XML texte intermédiaire, et la couche `classes/parsing/`
-> ne voit jamais le `Z`. Contrôle exécuté sur un aller-retour complet
-> `<a:V>2026-08-07T10:00:00Z</a:V>` : le record émis est bien un `0x97`
-> (`DatetimeTextWithEndElement`) porteur de `tz = 1`, mais la relecture par
-> `print_records` rend `<a:V>2026-08-07T10:00:00</a:V>`. Le chemin d'écriture
-> (serveur vers client) est donc correct sur le fil : le défaut est purement dans le
-> rendu textuel, et unidirectionnel.
+> **Rendu conforme à `[MC-NBFX]` 2.2.3.12.** `DatetimeTextRecord.__str__`
+> (`text.py:559`) délègue à `datetime_text` (`src/nbfx/datetime_text.py:20-26`) : date
+> seule à minuit, fraction de seconde jusqu'à sept chiffres sans zéro final, puis `Z`
+> pour `tz = 1` et le décalage local du décodeur pour `tz = 2`. Contrôle exécuté sur un
+> aller-retour complet `<a:V>2026-08-07T10:00:00Z</a:V>` : record `0x97`
+> (`DatetimeTextWithEndElement`) porteur de `tz = 1`, relu `2026-08-07T10:00:00Z`.
+> L'encodeur s'appuie sur ce rendu pour décider qu'un texte peut voyager en `DateTime`.
 >
-> Second écart, même méthode : `datetime.timedelta(microseconds=ticks // 10)` perd les
-> ticks non multiples de 10, soit une résolution ramenée de 100 ns à 1 microseconde.
-> Sans impact sur les attributs AD, dont la granularité utile est la seconde.
+> Jusqu'à la version 1.0.5, `__str__` ignorait `tz`, rendait toujours l'heure et
+> comptait en microsecondes : le `Z` disparaissait à la relecture, minuit se rendait
+> `T00:00:00`, et les ticks non multiples de 10 étaient perdus. La couche
+> `classes/parsing/` voit désormais le `Z` d'une requête client.
 
 ### TimeSpan
 
@@ -648,14 +649,16 @@ change que le volume.
 | Encodage | UTF-8 | UTF-16LE |
 | Longueur préfixée | 1 / 2 / 4 octets | 1 / 2 / 4 octets |
 | Coût d'un caractère latin | 1 octet | 2 octets |
-| Émis par cet encodeur | jamais | toujours |
+| Émis par cet encodeur | jamais | tout texte sans record typé fidèle |
 | Échappement XML au rendu | oui (`escape`) | non |
 
-> **Choix de cette implémentation.** `XMLParser._parse_data` (`src/wcf/xml2records.py:175`)
-> utilise systématiquement `UnicodeChars8/16/32` comme repli textuel. Aucun chemin de
-> l'encodeur ne produit de `Chars8/16/32TextRecord` — vérifié par recherche exhaustive
-> des instanciations dans `src/wcf/xml2records.py`. Toute valeur d'annuaire sortante
-> est donc transmise en UTF-16 : c'est correct, mais représente le double du volume
+> **Choix de cette implémentation.** `chars_record` (`src/nbfx/typed_text.py:54-59`)
+> utilise systématiquement `UnicodeChars8/16/32` comme repli textuel, choisi d'après la
+> longueur UTF-16 ; une surrogate isolée, qu'une chaîne .NET peut contenir, est
+> transmise telle quelle. Aucun chemin de l'encodeur ne produit de
+> `Chars8/16/32TextRecord` — vérifié par recherche exhaustive des instanciations dans
+> `src/wcf/xml2records.py` et `src/nbfx/`. Toute valeur d'annuaire sortante sans record
+> typé fidèle est donc transmise en UTF-16 : c'est correct, mais représente le double du volume
 > nécessaire pour du texte latin. `[MS-NBFX]` n'impose ni ne recommande l'une des deux
 > familles ; la répartition réelle `Chars*` / `UnicodeChars*` dans le trafic entrant
 > Windows **n'a pas été mesurée sur une capture de ce dépôt** et ne doit pas être
@@ -683,89 +686,94 @@ change que le volume.
 > `U+FEFF` suivie de `abc` s'encode `B6 08 FF FE 61 00 62 00 63 00` et se relit `abc` —
 > le caractère de tête est perdu. Cas de figure marginal pour de l'annuaire AD.
 
-### Heuristique de typage à l'encodage et effet base64
+### Choix du record de texte à l'encodage
 
-`XMLParser._parse_data` (`src/wcf/xml2records.py:117`) déduit le record de texte de la
-**forme** de la chaîne, jamais d'un type déclaré. L'ordre des tests est celui de la
-chaîne `if`/`elif` des lignes 127 à 172 ; le repli textuel des lignes 175 à 181 est
-atteint lorsqu'aucune branche n'a rendu de valeur.
+Un record de texte typé ne porte pas une valeur abstraite : il **représente des
+caractères fixés** par `[MC-NBFX]` 2.2.3. `TrueText` vaut `true`, `Int16Text` vaut
+l'écriture décimale canonique de son entier, `UuidText` vaut le GUID en minuscules,
+`Bytes8Text` vaut le base64 de ses octets. Un décodeur conforme restitue ces
+caractères, et non le texte que l'émetteur avait sous la main.
 
-| Rang | Test | Ligne | Record produit |
+`XMLParser._parse_data` (`src/wcf/xml2records.py:83-86`) écarte le seul blanc entre
+éléments, puis délègue à `text_record` (`src/nbfx/typed_text.py:43-50`). Celui-ci essaie
+les candidats dans l'ordre ci-dessous et ne retient un record que si `str(record)`,
+c'est-à-dire le texte que le record restitue, est **exactement** le texte d'origine. À
+défaut, le texte part en caractères (`chars_record`). La fonction ne lève jamais
+d'exception, quel que soit le texte.
+
+| Rang | Candidat | Fichier | Record essayé |
 |---|---|---|---|
-| 1 | `data == '0'` | 127 | `ZeroTextRecord` |
-| 2 | `data == '1'` | 129 | `OneTextRecord` |
-| 3 | `data.lower == 'false'` | 131 | `FalseTextRecord` |
-| 4 | `data.lower == 'true'` | 133 | `TrueTextRecord` |
-| 5 | `x:` + nom de dictionnaire | 135 | `QNameDictionaryTextRecord` |
-| 6 | `uniqueid_reg` (`urn:uuid:`) | 137 | `UniqueIdTextRecord` |
-| 7 | `uuid_reg` (GUID nu) | 140 | `UuidTextRecord` |
-| 8 | `int_reg` | 143 | `Int8/16/32/64/UInt64TextRecord` |
-| 9 | `data == ''` | 155 | `EmptyTextRecord` (puis écarté) |
-| 10 | `b64` | 157 | `Bytes8/16/32TextRecord` |
-| 11 | `float_reg` | 166 | `DoubleTextRecord` |
-| 12 | `data in inverted_dict` | 168 | `DictionaryTextRecord` |
-| 13 | `datetime_reg` | 170 | `DatetimeTextRecord` |
-| 14 | repli | 175 | `UnicodeChars8/16/32TextRecord` |
+| 1 | `constant_record` | `src/nbfx/text_candidates.py:54` | `Zero`, `One`, `False`, `True` |
+| 2 | `dictionary_record` | `src/nbfx/text_candidates.py:94` | `Dictionary`, `QNameDictionary` |
+| 3 | `uuid_record` | `src/nbfx/text_candidates.py:71` | `UniqueId`, `Uuid` |
+| 4 | `integer_record` | `src/nbfx/text_candidates.py:60` | `Int8/16/32/64`, `UInt64` |
+| 5 | `datetime_record` | `src/nbfx/typed_text.py:28` | `Datetime` (`tz` 0 ou 1) |
+| 6 | `bytes_record` | `src/nbfx/text_candidates.py:79` | `Bytes8/16/32` |
+| 7 | `chars_record` | `src/nbfx/typed_text.py:54` | `UnicodeChars8/16/32` |
 
-Les expressions rationnelles sont définies en `xml2records.py:55-61`. Deux d'entre
-elles méritent d'être lues attentivement : `int_reg` vaut `^-?[1-9]\d*$`, donc exclut
-tout entier à zéro de tête ; `base64_reg` vaut `^[a-zA-Z0-9/+]*={0,2}$`, donc accepte
-toute chaîne alphanumérique.
+Les plages des entiers sont celles de `[MC-NBFX]` (`INTEGER_RECORDS`,
+`text_candidates.py:41-45`) : `Int64` couvre `[-2^63, 2^63)`, `UInt64` `[2^63, 2^64)`.
+La comparaison ne vaut que si `str(record)` rend bien ce que la spécification prescrit ;
+ses exemples (`AQID`, `/w==`, `-128`, GUID en minuscules) et les rendus `DateTime` sont
+repris par `tests/unit/test_wcf_value_fidelity.py`.
 
-Le test base64 (`xml2records.py:122`) est appliqué **avant** la chaîne de décision, à
-titre de pré-calcul, et sa branche passe **avant** la recherche dans le dictionnaire.
-Il est très permissif : toute chaîne composée uniquement de `[A-Za-z0-9+/]`, avec un
-éventuel `=` ou `==` final, et que `base64.b64decode` accepte, devient un
-`Bytes8/16/32TextRecord`. Aller-retour complet mesuré, valeur par valeur, à travers
-`XMLParser.parse` puis `Record.parse` et `print_records` :
+`Double`, `Float` et `Decimal` ne sont jamais émis. La spécification décrit le texte
+d'un `DoubleText` comme la forme la plus courte qui se relit à l'identique, mais son
+propre exemple, `2.7182818284590451`, n'est pas cette forme la plus courte : rien ne
+garantit donc les caractères qu'un décodeur rendra. C'est **notre lecture** de la
+spécification, non une mesure. Un nombre décimal part en caractères. `DateTime` n'est
+jamais émis avec `tz = 2`, qui représente le décalage local du **décodeur**.
+
+Aller-retour complet mesuré, valeur par valeur, à travers `XMLParser.parse` puis
+`Record.parse` et `print_records`, en texte d'élément comme en valeur d'attribut :
 
 | Valeur d'annuaire | Octet émis | Record | Valeur relue |
 |---|---|---|---|
-| `user` | `0x9F` | `Bytes8Text+EE` | `user` |
-| `computer` | `0x9F` | `Bytes8Text+EE` | `computer` |
-| `organizationalPerson` | `0x9F` | `Bytes8Text+EE` | `organizationalPerson` |
-| `Envelope` | `0x9F` | `Bytes8Text+EE` | `Envelope` |
-| `Administrator` | `0xB7` | `UnicodeChars8Text+EE` | `Administrator` |
-| `top`, `group`, `person` | `0xB7` | `UnicodeChars8Text+EE` | inchangé |
-| `CN=Users,DC=x,DC=y` | `0xB7` | `UnicodeChars8Text+EE` | inchangé |
-| `S-1-5-21-1-2-3-500` | `0xB7` | `UnicodeChars8Text+EE` | inchangé |
-| `512` | `0x8B` | `Int16Text+EE` | `512` |
-| `007` | `0x93` | `DoubleText+EE` | **`7`** |
-| `0123456789` | `0x93` | `DoubleText+EE` | **`123456789`** |
+| `user`, `computer`, `organizationalPerson`, `TRUE` | `0x9F` | `Bytes8Text+EE` | inchangée |
+| `Envelope` | `0xAB` | `DictionaryText+EE` | inchangée |
+| `Administrator`, `top` | `0xB7` | `UnicodeChars8Text+EE` | inchangée |
+| `CN=Users,DC=x,DC=y`, `S-1-5-21-1-2-3-500` | `0xB7` | `UnicodeChars8Text+EE` | inchangée |
+| `512` | `0x8B` | `Int16Text+EE` | inchangée |
+| `007`, `0123456789`, `1.50`, `ab==`, `INFOS` | `0xB7` | `UnicodeChars8Text+EE` | inchangée |
+| GUID en majuscules | `0xB7` | `UnicodeChars8Text+EE` | inchangée |
+| `-9223372036854775809` | `0xB7` | `UnicodeChars8Text+EE` | inchangée |
+| `2026-08-07T10:00:00Z` | `0x97` | `DatetimeText+EE` | inchangée |
+| `2026-08-07T10:00:00+02:00` | `0xB7` | `UnicodeChars8Text+EE` | inchangée |
 
-Un `objectClass` valant `user` part donc sur le fil en `base64Binary` au lieu de
-`string`. **Cela reste sans effet observable** : `Bytes8TextRecord.__str__`
-(`text.py:749`) ré-encode en base64, et pour toute longueur multiple de 4 sans
-remplissage la transformation est exactement inverse — le lecteur retrouve `user`. Le
-type consommé par les cmdlets provient de l'attribut `xsi:type` porté par
-`<ad:value>` ; cette dernière affirmation découle du contrat de sérialisation
-`[MS-ADDM]` et **n'a pas été mesurée** sur un client de ce dépôt.
+`user` et `TRUE` restent des `Bytes8Text` : ce sont des base64 canoniques de 3 octets,
+que `Bytes8TextRecord.__str__` ré-encode à l'identique, donc sans perte. Le type
+consommé par les cmdlets provient de l'attribut `xsi:type` porté par `<ad:value>` ;
+cette dernière affirmation découle du contrat de sérialisation `[MS-ADDM]` et **n'a pas
+été mesurée** sur un client de ce dépôt.
 
-Le cas non réversible existe cependant : une chaîne base64 **non canonique** avec
-remplissage perd de l'information. Contrôle exécuté : `ab==` se décode en un octet
-`0x69` et se ré-encode `aQ==`. Une valeur d'annuaire de la forme `xy==` serait donc
-altérée. La parade est de restreindre le test base64 aux longueurs multiples de 4 sans
-remplissage, ou de le déplacer après la recherche dans le dictionnaire.
+Le blanc seul entre deux éléments n'est pas un contenu et reste écarté. Tout autre
+texte, blancs de tête et de fin compris, est transmis tel quel ; une valeur d'attribut
+aussi, même réduite à un blanc. Expat normalise toutefois les fins de ligne et les
+tabulations d'une valeur d'attribut avant l'encodeur (XML 1.0, §3.3.3).
 
-### Deux défauts vérifiés de la chaîne de typage
+### Défauts corrigés de l'ancienne chaîne de typage (1.0.5 et antérieures)
 
-> **Corruption des entiers à zéro de tête.** `int_reg` refusant `^-?[1-9]`, une valeur
-> comme `007` échappe à la branche entière, mais satisfait `float_reg` et devient un
-> `DoubleTextRecord`. Contrôle exécuté sur `<a:V>007</a:V>` : le flux émis est
-> `5E 01 56 93 00 00 00 00 00 00 1C 40` — un double IEEE 754 valant 7,0 — et la
-> relecture rend `7`. De même `0123456789` devient `123456789`. Tout attribut
-> d'annuaire dont la valeur textuelle est un nombre décimal à zéro de tête
-> (`employeeID`, `postalCode`, certains identifiants métier) est donc **altéré en
-> sortie**. C'est, de tous les écarts recensés dans ce chapitre, le seul qui produise
-> une valeur fausse sur un chemin nominal.
->
-> **Débordement `Int64` non gardé.** La borne inférieure de la branche 64 bits est
-> écrite `-2**64 <= val` (`xml2records.py:151`) au lieu de `-2**63`. Contrôle
-> exécuté : `-9223372036854775809` est routé vers `Int64TextRecord`, dont `to_bytes`
-> lève alors `struct.error: 'q' format requires -9223372036854775808 <= number <=
-> 9223372036854775807`. L'exception remonte au dispatcher, qui la traduit en fault
-> SOAP. La fenêtre concernée, `[-2^64, -2^63)`, ne correspond à aucune valeur
-> d'annuaire réaliste ; le défaut est **latent**.
+Jusqu'à la version 1.0.5, `_parse_data` déduisait le record de la **forme** du texte,
+par une chaîne `if`/`elif` d'expressions rationnelles, après avoir retiré les blancs de
+tête et de fin. Le record choisi pouvait alors restituer d'autres caractères que ceux
+de l'annuaire. Valeurs observées sur un client, puis reproduites sur le code de la
+version 1.0.5 :
+
+| Valeur d'annuaire | Record choisi | Valeur relue par le client |
+|---|---|---|
+| `TRUE` / `False` | `TrueText` / `FalseText` (test insensible à la casse) | `true` / `false` |
+| `01234`, `007` | `DoubleText` (`int_reg` refusait le zéro de tête) | `1234`, `7` |
+| `1.50` | `DoubleText` | `1.5` |
+| GUID en majuscules | `UuidText` | GUID en minuscules |
+| `ab==` | `Bytes8Text` (base64 non canonique) | `aQ==` |
+| `INFOS` | `DoubleText`, via `float('INFOS')` | fault `could not convert string to float: 'INFOS'` |
+
+Le dernier cas tenait à la précédence de l'alternance dans
+`^-?(INF)|(NaN)|(\d+(\.\d+)?)$` : toute chaîne commençant par `INF` satisfaisait le
+test, puis `float` levait une `ValueError` qui faisait échouer la réponse entière. La
+borne inférieure de la branche 64 bits était en outre écrite `-2**64` au lieu de
+`-2**63`, et `-9223372036854775809` levait `struct.error`. Toutes ces valeurs partent
+désormais en caractères ; `documentation/06-depannage.md` §14 décrit le symptôme.
 
 # Le dictionnaire statique (MS-NBFS)
 
@@ -847,7 +855,7 @@ vocabulaire ADWS.
 `{v: k for k, v in dictionary.items}`. Vérification effectuée : les deux tables
 comptent 487 entrées, donc **aucune valeur n'est dupliquée** et l'inversion est
 bijective. C'est cette table qui pilote toutes les décisions d'indexation de
-`src/wcf/xml2records.py`.
+`src/wcf/xml2records.py` et de `src/nbfx/text_candidates.py`.
 
 Neuf entrées sont des chaînes d'un seul caractère (`s`, `a`, `c`, `e`, `k`, `o`, `r`,
 `t`, `u`), destinées à indexer des **préfixes** littéraux. Effet de bord à connaître :
@@ -1026,7 +1034,7 @@ endroit est le durcissement le plus rentable de toute la couche.
         |
         | classes/handlers/dispatcher.py:47
         v
-  XMLParser.parse(response_xml)         src/wcf/xml2records.py:313
+  XMLParser.parse(response_xml)         src/wcf/xml2records.py:218
         |  (Expat -> arbre de Record)
         v
   dump_records(records)                 src/wcf/records/__init__.py:90
@@ -1063,7 +1071,7 @@ l'interface historique (`handle_charref`, `handle_entityref`, `handle_decl`,
 **code mort** : Expat résout les références de caractères et d'entités lui-même et les
 livre via `CharacterDataHandler`. Cela explique aussi que `self.interesting` conserve
 toujours la valeur `INTERESTING_NORMAL` (`src/wcf/constants.py:6`) et que le drapeau
-`is_cdata` testé en `xml2records.py:257` soit toujours faux.
+`is_cdata` posé en `xml2records.py:162` soit toujours faux.
 
 Une dernière subtilité : `feed` appelle `self._parser.Parse(data, False)`
 (`html_parser.py:38`), donc en mode non final, et `close` n'est jamais invoqué par

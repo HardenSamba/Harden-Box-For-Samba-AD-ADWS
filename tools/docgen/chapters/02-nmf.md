@@ -730,7 +730,7 @@ Les identifiants 2, 4 et 14 sont ceux de la table statique
 `src/wcf/dictionary.py` — vérifiés par exécution : `dictionary[2]` vaut
 `Envelope`, `dictionary[4]` vaut `http://www.w3.org/2003/05/soap-envelope` et
 `dictionary[14]` vaut `Body`. L'ensemble des treize octets a été régénéré en
-faisant passer l'enveloppe par `XMLParser.parse` (`src/wcf/xml2records.py:64`)
+faisant passer l'enveloppe par `XMLParser.parse` (`src/wcf/xml2records.py:28`)
 puis `dump_records` (`src/wcf/records/__init__.py:90`), puis en cadrant le
 résultat avec `SizedEnvelopedMessageRecord` — il ne s'agit pas d'une
 reconstitution manuelle.

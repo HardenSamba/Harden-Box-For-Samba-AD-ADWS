@@ -151,11 +151,11 @@ ainsi :
 
 - **Famille A — `SoapEnvelope.wrap`, appelée via `self.envelope.wrap`.**
  Vingt-quatre handlers, dont `create.py:90`, `modify.py:75`,
- `delete.py:32`, `get_status.py:30`, `renew.py:28`, `schema.py:76`,
+ `delete.py:32`, `get_status.py:30`, `renew.py:28`, `schema.py:72`,
  `groups.py:38`, `set_password.py:24`, `get_version.py:20`,
  `subscribe.py:27` et l'ensemble des handlers d'actions personnalisées.
  L'alias `self.envelope` est posé une fois pour toutes dans
- `BaseHandler.__init__` (`classes/handlers/base.py:26`). `wrap` déclare les
+ `BaseHandler.__init__` (`classes/handlers/base.py:31`). `wrap` déclare les
  onze préfixes de `NS_DECL` et échappe `action` et `relates_to` avec
  `html.escape` (`soap_envelope.py:38-39`).
 - **Famille B — enveloppes écrites à la main.** Quatre handlers construisent
@@ -424,7 +424,7 @@ Dans ce projet, **vingt-deux handlers sur vingt-huit** portent cette valeur
 dans une constante de classe `REPLY_ACTION`. Les six autres ne l'ont pas :
 `GetHandler`, `EnumerateHandler`, `PullHandler` et `ReleaseHandler` écrivent
 l'URI en dur dans leur enveloppe manuelle, `SchemaHandler` la construit dans
-une variable locale (`schema.py:75`) et `GroupHandler` la calcule à
+une variable locale (`schema.py:71`) et `GroupHandler` la calcule à
 l'exécution (`groups.py:37`). Le catalogue plus bas donne les vingt-huit
 valeurs avec leur ancrage exact.
 
@@ -579,7 +579,7 @@ Conséquences, à connaître :
  par construction (il parle au `SamDB` local). `InstanceIndex`
  (`classes/directory/instance_index.py`) enregistre bien deux instances,
  `primary` (`localhost:389`, `NTDS`) et `gc` (`localhost:3268`, `GC`), et
- `ServiceContext` l'expose (`classes/server/service_context.py:17`), mais
+ `ServiceContext` l'expose (`classes/server/service_context.py:21`), mais
  **aucun handler ne consulte cette table** pour router une requête. Le
  service accepte donc n'importe quelle valeur d'`ad:instance`, y compris
  aucune. C'est une simplification, pas un bug : il n'y a rien d'autre à
@@ -589,7 +589,7 @@ Conséquences, à connaître :
  construit le `session_info` transmis au dispatcher
  (`connection.py:77`), lequel le pousse dans chaque `BaseHandler` via le
  `HandlerRegistry` (`handler_registry.py:12`) puis dans `SambaDB`
- (`base.py:21`). Toute mention d'un en-tête `identity` serait une
+ (`base.py:25`). Toute mention d'un en-tête `identity` serait une
  invention.
 - **Un en-tête `mustUnderstand` propre à une action personnalisée est
  ignoré.** le contrat SetPassword du service Microsoft déclare
@@ -698,7 +698,7 @@ Les handlers sont instanciés **une fois par connexion**, à la construction
 du registre (`handler_registry.py:11-13`), donc une fois par process fils du
 `ForkingTCPServer`. C'est cohérent avec l'invariant projet « jamais de
 `SamDB` au niveau module » : chaque `BaseHandler.__init__`
-(`classes/handlers/base.py:19-29`) construit son propre `SambaDB`.
+(`classes/handlers/base.py:23-33`) construit son propre `SambaDB`.
 
 Si aucun handler ne répond, `ADWSDispatcher._invoke`
 (`dispatcher.py:37-43`) lève une `ADWSException` dont le message énumère
@@ -891,7 +891,7 @@ Vingt-huit lignes pour vingt-neuf clés : `Search` n'y figure pas, car
 | `GetVersion` | `CA/TopologyManagement/GetVersionResponse` | `get_version.py:8` |
 | `MoveADOperationMasterRole` | `CA/TopologyManagement/…Response` | `move_operation_master_role.py:14` |
 | `ChangeOptionalFeature` | `CA/TopologyManagement/…Response` | `change_optional_feature.py:15` |
-| `Schema` | `…/2008/1/ActiveDirectory/SchemaResponse` | `schema.py:75` |
+| `Schema` | `…/2008/1/ActiveDirectory/SchemaResponse` | `schema.py:71` |
 | `Groups` | `CA/AccountManagement/{Added,Removed}MemberResponse` | `groups.py:37` |
 
 `GroupHandler` est le seul dont l'action de réponse est **calculée à
@@ -1323,7 +1323,7 @@ derniers dans l'espace de noms `AD`.
 > **Écart majeur, à corriger en priorité.** Ni `TypedFaults` ni les
 > constantes de `fault_codes.py` **ne sont utilisées par un seul handler**
 > à ce jour. `BaseHandler.__init__` expose `self.typed_faults`
-> (`classes/handlers/base.py:28`), mais aucune sous-classe ne l'appelle. En
+> (`classes/handlers/base.py:33`), mais aucune sous-classe ne l'appelle. En
 > pratique, **toutes** les fautes émises sont soit `directory_error`, soit
 > `custom_action_fault`, soit `invalid_enumeration_context`, soit la faute
 > générique du dispatcher. L'infrastructure typée existe et est correcte ;
@@ -1485,7 +1485,7 @@ point unique par lequel passe tout message applicatif. Sa séquence :
   [4] handler.handle(context) -> str        classes/handlers/*.py
         │     XML SOAP complet (enveloppe + header + body)
         ▼
-  [5] XMLParser.parse(response_xml)         src/wcf/xml2records.py:313
+  [5] XMLParser.parse(response_xml)         src/wcf/xml2records.py:218
         │     XML texte → liste de records WCF
         ▼
   [6] dump_records(records)                 src/wcf/records/__init__.py:90
@@ -1549,7 +1549,7 @@ Points structurants :
 Enfin, deux familles de handlers **n'atteignent jamais le chemin d'erreur du
 dispatcher** parce qu'elles rattrapent tout localement et retournent une
 faute déjà construite : les handlers CRUD/CA (via `FaultBuilder`) et
-`GetHandler` (via `build_soap_fault`, `classes/handlers/base.py:39-40`).
+`GetHandler` (via `build_soap_fault`, `classes/handlers/base.py:46-47`).
 Seuls `EnumerateHandler`, `PullHandler` et `ReleaseHandler` laissent
 délibérément remonter une `ADWSException`.
 

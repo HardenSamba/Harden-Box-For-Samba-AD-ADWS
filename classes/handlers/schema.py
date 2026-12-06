@@ -7,6 +7,8 @@ from classes.handlers.base import BaseHandler
 from classes.parsing.context import RequestContext
 
 
+# Answers the schema custom action with the attributeSchema and classSchema
+# objects, rendered like any other directory object.
 class SchemaHandler(BaseHandler):
 
     SCHEMA_ATTRS: List[str] = [
@@ -17,6 +19,7 @@ class SchemaHandler(BaseHandler):
 
     _CACHE: SchemaCache = SchemaCache()
 
+    # Reads the schema objects (cached for ten minutes) and renders them.
     def handle(self, context: RequestContext) -> str:
         self.log_request(context)
         try:
@@ -27,8 +30,6 @@ class SchemaHandler(BaseHandler):
                 objects = self._search_schema(schema_dn, context)
                 attrs_by_obj = {str(o.dn): dict(o) for o in objects}
                 self._CACHE.set(cache_key, attrs_by_obj)
-            for _dn, attrs in attrs_by_obj.items():
-                self._register_syntax_for(attrs)
             return self._build_response(context, attrs_by_obj)
         except Exception as e:
             self.logger.exception("[SCHEMA] failure")
@@ -36,6 +37,7 @@ class SchemaHandler(BaseHandler):
                 self.faults.directory_error(context.message_id, str(e), "SchemaError")
             )
 
+    # The schema naming context's DN, from the rootDSE.
     def _schema_dn(self) -> str:
         result = self.db.db.search(
             base="", scope=ldb.SCOPE_BASE, attrs=["schemaNamingContext"]
@@ -45,6 +47,7 @@ class SchemaHandler(BaseHandler):
         raw: Any = result[0]["schemaNamingContext"][0]
         return raw.decode("utf-8") if isinstance(raw, bytes) else str(raw)
 
+    # The schema objects the request names, or every one of them.
     def _search_schema(self, schema_dn: str, context: RequestContext) -> Any:
         scope = ldb.SCOPE_BASE if context.object_reference else ldb.SCOPE_ONELEVEL
         base = context.object_reference or schema_dn
@@ -54,14 +57,7 @@ class SchemaHandler(BaseHandler):
             attrs=self.SCHEMA_ATTRS,
         )
 
-    def _register_syntax_for(self, attrs: Dict[str, Any]) -> None:
-        name: Any = attrs.get("lDAPDisplayName")
-        oid: Any = attrs.get("attributeID")
-        if name and oid:
-            decoded_name = name[0].decode("utf-8") if isinstance(name[0], bytes) else str(name[0])
-            decoded_oid = oid[0].decode("utf-8") if isinstance(oid[0], bytes) else str(oid[0])
-            self.syntaxes.register(decoded_name, decoded_oid)
-
+    # Wraps each rendered schema object in the SchemaResponse body.
     def _build_response(
         self, context: RequestContext, attrs_by_obj: Dict[str, Dict[str, Any]]
     ) -> str:

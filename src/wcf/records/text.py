@@ -83,6 +83,7 @@ logging.basicConfig(level=logging.INFO)
 from src.wcf.datatypes import *
 from src.wcf.records.base import *
 from src.wcf.dictionary import dictionary
+from src.nbfx.datetime_text import datetime_text
 
 
 class ZeroTextRecord(Text):
@@ -300,7 +301,7 @@ class UnicodeChars8TextRecord(Text):
         >>> UnicodeChars8TextRecord(u'abc').to_bytes()
         b'\\xb6\\x06a\\x00b\\x00c\\x00'
         """
-        data = self.value.encode('utf-16le') #[2:]  # skip bom
+        data = self.value.encode('utf-16-le', 'surrogatepass')
         bt = struct.pack(b'<B', self.type)
         bt += struct.pack(b'<B', len(data))
         bt += data
@@ -338,7 +339,7 @@ class UnicodeChars16TextRecord(UnicodeChars8TextRecord):
         >>> UnicodeChars16TextRecord(u'abc').to_bytes()
         b'\\xb8\\x06\\x00a\\x00b\\x00c\\x00'
         """
-        data = self.value.encode('utf-16')[2:]  # skip bom
+        data = self.value.encode('utf-16-le', 'surrogatepass')
         bt = struct.pack(b'<B', self.type)
         bt += struct.pack(b'<H', len(data))
         bt += data
@@ -367,7 +368,7 @@ class UnicodeChars32TextRecord(UnicodeChars8TextRecord):
         >>> UnicodeChars32TextRecord(u'abc').to_bytes()
         b'\\xba\\x06\\x00\\x00\\x00a\\x00b\\x00c\\x00'
         """
-        data = self.value.encode('utf-16')[2:]  # skip bom
+        data = self.value.encode('utf-16-le', 'surrogatepass')
         bt = struct.pack(b'<B', self.type)
         bt += struct.pack(b'<I', len(data))
         bt += data
@@ -558,14 +559,13 @@ class DatetimeTextRecord(Text):
     def __str__(self):
         """
         >>> str(DatetimeTextRecord(621355968000000000,0))
-        '1970-01-01T00:00:00'
+        '1970-01-01'
         >>> str(DatetimeTextRecord(0,0))
-        '0001-01-01T00:00:00'
+        '0001-01-01'
+        >>> str(DatetimeTextRecord(639216936005000000,1))
+        '2026-08-07T10:00:00.5Z'
         """
-        ticks = self.value
-        dt = (datetime.datetime(1, 1, 1) +
-              datetime.timedelta(microseconds=ticks // 10))
-        return dt.isoformat()
+        return datetime_text(self.value, self.tz)
 
     def to_bytes(self):
         """
@@ -587,10 +587,10 @@ class DatetimeTextRecord(Text):
         >>> from io import BytesIO
         >>> fp = BytesIO(b'\\xFF\\x3F\\x37\\xF4\\x75\\x28\\xCA\\x2B')
         >>> str(DatetimeTextRecord.parse(fp))
-        '9999-12-31T23:59:59.999999'
+        '9999-12-31T23:59:59.9999999'
         >>> fp = BytesIO(b'\\x00\\x40\\x8E\\xF9\\x5B\\x47\\xC8\\x08')
         >>> str(DatetimeTextRecord.parse(fp))
-        '2006-05-17T00:00:00'
+        '2006-05-17'
         """
         data = struct.unpack(b'<Q', fp.read(8))[0]
         tz = data >> 62

@@ -285,9 +285,10 @@ Les codes de records de texte, également vérifiés dans
 
 > `documentation/03-protocole.md:89-90` associe `0x88` à `xsd:int` et `0x8A` à
 > `xsd:long`. Le code dit `0x88 = Int8` et `0x8A = Int16` ; `Int32` est `0x8C`,
-> `Int64` est `0x8E`. La règle réelle est dynamique : `xml2records` choisit la
-> largeur d'après la **valeur**, pas d'après le type XSD déclaré
-> (`src/wcf/xml2records.py:143-153`). La même ligne 94 annonce un
+> `Int64` est `0x8E`. La règle réelle est dynamique : l'encodeur choisit la
+> largeur d'après la **valeur**, pas d'après le type XSD déclaré, et seulement si
+> l'écriture décimale canonique restitue le texte à l'identique (`integer_record`,
+> `src/nbfx/text_candidates.py:60`). La même ligne 94 annonce un
 > `GuidTextRecord` : la classe s'appelle `UuidTextRecord`
 > (`src/wcf/records/text.py:716-717`).
 
@@ -575,7 +576,7 @@ représentatives, non relevées ; **la structure, les noms de `LdapSyntax` et le
 La règle qui gouverne la colonne de droite est la contrainte la plus dure du
 protocole telle que ce projet l'a établie : **le fil ne porte que deux
 `xsi:type`**, `xsd:string` et `xsd:base64Binary`
-(`src/serialization/syntax_constants.py:72-87`). Entiers, booléens et dates
+(`src/serialization/syntax_constants.py:34-38`). Entiers, booléens et dates
 voyagent en chaîne ; leur type LDAP réel est porté par `LdapSyntax`, jamais par
 `xsi:type`. Émettre `xsd:integer` provoquait historiquement une
 `KeyNotFoundException` côté client et cassait toutes les cmdlets à la connexion
@@ -1397,7 +1398,7 @@ personnalisées. `invalid_enumeration_context` fait de même avec
 Deux constats s'imposent, tous deux vérifiables par simple recherche.
 
 - **`TypedFaults` n'est appelée par aucun handler.** Elle est exposée sur
- `BaseHandler.typed_faults` (`classes/handlers/base.py:28`) et jamais
+ `BaseHandler.typed_faults` (`classes/handlers/base.py:33`) et jamais
  déréférencée ailleurs. Toutes les fautes réellement émises passent par
  `FaultBuilder`.
 - **Une seule des seize constantes de noms de `src/faults/fault_codes.py:6-24`
@@ -1523,7 +1524,7 @@ Windows, couche à suspecter, vérification, correction.
 | objet remonté sans identité | rendu | présence de `distinguishedName` | l'émettre toujours en IMDA |
 | `KeyNotFoundException` dès `Get-ADRootDSE` | RootDSE | attribut hors table client (`vendorName`) | ajouter à `_ROOTDSE_DROP` |
 | la conversion en énumération en échec sur `LdapSyntax` | syntaxes | valeur émise = OID au lieu du nom | `ldap_syntax_name_for` |
-| valeur rejetée à la désérialisation | `xsi:type` | type autre que string/base64Binary | `XSI_TYPE_BY_OID` |
+| valeur rejetée à la désérialisation | `xsi:type` | type autre que string/base64Binary | `BASE64_SYNTAXES` |
 | `__str__ returned non-string (type NoneType)` | LDB | `str` sur un `MessageElement` | dérouler en `bytes` puis décoder |
 | `empty base DN at …/partition.c` | recherche | `<adlq:BaseObject>` vide | repli sur `naming_context` |
 | énumération silencieusement partielle | pagination | `WARNING` de troncature à 50000 | relever `MAX_RESULTS_PER_CONTEXT` |
@@ -1634,7 +1635,7 @@ Les préfixes entre crochets sont le vrai index de lecture.
 | `[SECURITY]` | `protocol.py:38`, `security_phase.py:29-49` | upgrade + négociation GSSAPI |
 | `[MESSAGES]` | `protocol.py:43`, `message_phase.py:33-76` | numéro et taille de chaque message |
 | `[DISPATCH]` | `dispatcher.py:21-42` | action, MessageID, handler résolu |
-| `[<Handler>]` | `base.py:35-37` | cible traitée (`Root DSE` si absente) |
+| `[<Handler>]` | `base.py:41-43` | cible traitée (`Root DSE` si absente) |
 | `[DB]` | `samba_db.py:27` | ouverture paresseuse de `SamDB` |
 | `[ENUMERATE]` | `enumerate.py:33-56` | base, filtre, scope, attributs, cardinal |
 | `[ENUM]` | `enumeration_registry.py`, `context_eviction.py` | cycle de vie et éviction des contextes |

@@ -61,13 +61,19 @@ Implements [MS-NBFX] (.NET Binary Format: XML Data Structure).
 
 | File | Role |
 |---|---|
-| `xml2records.py` | XML text → sequence of binary records (outbound) |
+| `xml2records.py` | XML text → sequence of binary records (outbound); the record for each text comes from `src/nbfx/` |
 | `records/` | Binary records → XML text (inbound) |
 | `dictionary.py` | Static Microsoft dictionary (prefixes known strings on 1 byte) |
 | `datatypes.py` | WCF primitive types (Int32TextRecord, DatetimeTextRecord, GuidTextRecord, …) |
 | `html_parser.py` / `html_parse_error.py` | SAX-like parser used to build the records from the application XML |
 
 Everything that leaves the dispatcher is **plain SOAP XML**; this layer compresses it into WCF binary before sending.
+
+`src/nbfx/` is ours, not vendored, and is held to the §6.1 norms: it picks the text
+record for each text. A typed record (`TrueText`, `Int16Text`, `UuidText`,
+`DateTimeText`, …) is used only when the characters it stands for under [MS-NBFX]
+2.2.3 are exactly the text; any other text travels as characters. See
+[03-protocole.md](03-protocole.md#wcf-binary-xml-ms-nbfx).
 
 ### 3. ADWS logic — `classes/<phase>/` + `src/<phase>/`
 
@@ -84,15 +90,16 @@ third-party code, integrated under `src/` but excluded from the §6.1 norms (see
 | `server` | `config`, `server`, `connection`, `protocol`, `service_context` | — |
 | `soap` | `soap_envelope` | `namespaces` |
 | `parsing` | `context`, `body_parser`, `attribute_parser`, `controls_parser`, `filter_parser` | — |
-| `serialization` | `object_projector`, `xml_renderer`, `value_codec`, `ldb_value`, `ca_elements`, `constructed_attrs`, `dc/domain/group_serializer`, `name_formats`, `syntaxes`, `syntax_cache` | `value_special`, `name_filters`, `name_renderers`, `syntax_constants` |
+| `serialization` | `object_projector`, `xml_renderer`, `value_codec`, `ldb_value`, `ca_elements`, `constructed_attrs`, `dc/domain/group_serializer`, `name_formats`, `syntaxes`, `schema_syntaxes` | `value_special`, `name_filters`, `name_renderers`, `syntax_constants`, `schema_syntax_table` |
 | `handlers` | `dispatcher`, `handler_registry`, `base` + one file per action | `handler_routing` |
 | `enumeration` | `enumeration_registry`, `enumeration_context`, `subscription_cache` | `enumeration`, `subscription_id`, `subscription_registry` |
-| `directory` | `samba_db`, `ldap_attr_builder`, `ldap_session_pool`, `schema_cache`, `domain_loader`, `principal_loader`, `instance_index`, `quota_ledger`, `reservation_lease` | `fsmo_roles` |
+| `directory` | `samba_db`, `ldap_attr_builder`, `ldap_session_pool`, `schema_cache`, `domain_loader`, `principal_loader`, `instance_index`, `quota_ledger`, `reservation_lease` | `fsmo_roles`, `schema_syntax_reader` |
 | `faults` | `exceptions`, `faults`, `typed_faults` | `fault_codes` |
 
 `dispatcher` receives a `Record`, parses it into a `RequestContext`, routes it to
 the right handler and encodes the response; `parsing/` splits the XML fragments;
-`serialization/` renders AD objects according to their LDAP syntax. SDDL
+`serialization/` renders AD objects according to their LDAP syntax, which it
+takes from the schema (see [04-handlers.md](04-handlers.md#ldapsyntax-attribute--enumeration-name-never-an-oid)). SDDL
 scrubbing (`nTSecurityDescriptor`) is not wired up yet.
 
 ### 4. `classes/handlers/` — One action = one file

@@ -4,13 +4,10 @@ from base64 import b64encode
 from typing import Any, Tuple
 
 from src.serialization.syntax_constants import (
-    SYNTAX_BOOLEAN,
-    SYNTAX_GENERALIZED_TIME,
-    SYNTAX_GUID,
-    SYNTAX_INTEGER,
-    SYNTAX_LARGE_INTEGER,
-    SYNTAX_OCTET_STRING,
-    SYNTAX_SID,
+    BASE64_SYNTAXES,
+    INTEGER_SYNTAXES,
+    SYNTAX_NAME_BOOLEAN,
+    TIME_SYNTAXES,
     XSD_BASE64,
     XSD_STRING,
 )
@@ -28,25 +25,25 @@ class ValueCodec:
     def __init__(self, syntaxes: Any) -> None:
         self.syntaxes = syntaxes
 
-    # Maps a value to (xsi:type, encoded text) according to its LDAP syntax.
+    # Maps a value to (xsi:type, encoded text) by its [MS-ADDM] 2.3.4 syntax.
     def encode_to_xsd(self, attr_name: str, raw_value: Any) -> Tuple[str, str]:
         value = raw_value
         if value is not None and value.__class__.__name__ == "MessageElement":
             value = bytes(value[0]) if len(value) > 0 else None
         if value is None:
             return (XSD_STRING, "")
-        oid = self.syntaxes.syntax_for(attr_name)
-        if oid == SYNTAX_BOOLEAN:
+        syntax = self.syntaxes.ldap_syntax_name_for(attr_name)
+        if syntax == SYNTAX_NAME_BOOLEAN:
             return encode_boolean(value)
-        if oid == SYNTAX_GENERALIZED_TIME:
+        if syntax in TIME_SYNTAXES:
             return encode_generalized_time(value)
-        if oid in (SYNTAX_INTEGER, SYNTAX_LARGE_INTEGER):
+        if syntax in INTEGER_SYNTAXES:
             return self._encode_integer(value)
-        if oid in (SYNTAX_OCTET_STRING, SYNTAX_SID, SYNTAX_GUID):
+        if syntax in BASE64_SYNTAXES:
             return self._encode_binary(value)
         return self._encode_string(value)
 
-    # Encodes Integer/LargeInteger as decimal text typed xsd:string.
+    # Encodes Integer/LargeInteger/Enumeration as decimal text typed xsd:string.
     def _encode_integer(self, value: Any) -> Tuple[str, str]:
         if isinstance(value, bytes):
             try:
@@ -55,7 +52,7 @@ class ValueCodec:
                 return (XSD_STRING, "0")
         return (XSD_STRING, str(value))
 
-    # Encodes byte values as base64Binary (octet/SID/GUID/NTSD syntaxes).
+    # Encodes byte values as base64Binary (octet, SID, NTSD, replica link).
     def _encode_binary(self, value: Any) -> Tuple[str, str]:
         if isinstance(value, bytes):
             return (XSD_BASE64, b64encode(value).decode("ascii"))

@@ -2816,7 +2816,7 @@ quelle que soit la profondeur d'instanciation des handlers. Or
 `HandlerRegistry` instancie **tous** les handlers d'un coup, par
 compréhension de dictionnaire sur `HANDLER_FACTORIES`
 (`classes/handlers/handler_registry.py:11-13`), et `BaseHandler.__init__`
-construit un `SambaDB` pour chacun (`classes/handlers/base.py:21`).
+construit un `SambaDB` pour chacun (`classes/handlers/base.py:25`).
 
 Le décompte exact est plus élevé qu'il n'y paraît, car cinq handlers
 composites en instancient d'autres dans leur propre constructeur :
@@ -2852,10 +2852,10 @@ pour ne pas surestimer l'effet des caches.
 
 | Cache | Emplacement | Portée réelle |
 |---|---|---|
-| `ServiceContext` (singleton) | `classes/server/service_context.py:21-26` | Un fork |
+| `ServiceContext` (singleton) | `classes/server/service_context.py:26-31` | Un fork |
 | `LdapSessionPool` | `classes/directory/ldap_session_pool.py:13` | Un fork |
 | `InstanceIndex` | `classes/directory/instance_index.py:9` | Un fork |
-| `SyntaxCache` par `SamDB` | `classes/server/service_context.py:28-35` | Un fork |
+| `SchemaSyntaxes` (syntaxes du schéma) | `classes/server/service_context.py:23` | Un fork, relu après 1 h |
 | `EnumerationRegistry` | `src/enumeration/enumeration.py:6-13` | Un fork |
 | `SchemaHandler._CACHE` | `classes/handlers/schema.py` (attribut de classe) | Un fork |
 
@@ -3960,7 +3960,7 @@ Les identifiants 2, 4 et 14 sont ceux de la table statique
 `Envelope`, `dictionary[4]` vaut `http://www.w3.org/2003/05/soap-envelope`
 et `dictionary[14]` vaut `Body`. L'ensemble des treize octets a été régénéré
 en faisant passer l'enveloppe par `XMLParser.parse`
-(`src/wcf/xml2records.py:64`) puis `dump_records`
+(`src/wcf/xml2records.py:28`) puis `dump_records`
 (`src/wcf/records/__init__.py:90`), puis en cadrant le résultat avec
 `SizedEnvelopedMessageRecord`, il ne s'agit pas d'une reconstitution
 manuelle.
@@ -5536,7 +5536,7 @@ deux ont été retirés avec le ticket #8.
 | Injection dispatcher | `connection.py:77` | idem |
 | Stockage | `dispatcher.py:21-26` | idem |
 | Registre de handlers | `handler_registry.py:11-13` | idem |
-| Handler de base | `base.py:19-21` | idem |
+| Handler de base | `base.py:23-25` | idem |
 | Ouverture LDB | `samba_db.py:39-49` | `SamDB(lp=lp, session_info=...)` |
 
 Sans `session_info`, `SambaDB._open` refuse d'ouvrir l'annuaire et lève
@@ -5555,14 +5555,14 @@ prendre pour une amorce fonctionnelle. `LdapSessionPool.acquire`
 (`ldap_session_pool.py:28-50`) indexe bien ses `SambaDB` par `(owner_sid,
 instance)` et accepte un `session_info` par appelant, ce qui montre
 l'intention d'un jour porter l'identité réelle. Mais l'objet n'est
-qu'**instancié** (`classes/server/service_context.py:18`) : une recherche
+qu'**instancié** (`classes/server/service_context.py:22`) : une recherche
 sur `session_pool` dans tout le dépôt ne retourne que cette instanciation et
 l'import qui la précède. Aucun handler n'appelle `acquire`, `release` ni
 `get`. Le chemin de requête réel reste celui du tableau ci-dessus,
 c'est-à-dire le `SambaDB` créé directement par `BaseHandler.__init__`
-(`base.py:21`). À cela s'ajoute que le serveur est en `ForkingTCPServer`
+(`base.py:25`). À cela s'ajoute que le serveur est en `ForkingTCPServer`
 (`server.py:21`) : le singleton `ServiceContext`
-(`service_context.py:21-26`) est reconstruit dans chaque processus fils,
+(`service_context.py:26-31`) est reconstruit dans chaque processus fils,
 donc un pool de connexions inter-clients ne pourrait de toute façon pas
 fonctionner sous cette forme.
 
@@ -6185,7 +6185,7 @@ quasi-totalité des messages ADWS.
 
 ### Règles de choix appliquées par l'encodeur du projet
 
-`XMLParser._parse_tag` (`src/wcf/xml2records.py:75`) applique l'arbre de
+`XMLParser._parse_tag` (`src/wcf/xml2records.py:39`) applique l'arbre de
 décision suivant, dans cet ordre :
 
 - nom qualifié avec préfixe **d'une seule lettre** :
@@ -6199,7 +6199,7 @@ décision suivant, dans cet ordre :
  - dans le dictionnaire → `ShortDictionaryElementRecord` ;
  - sinon → `ShortElementRecord`.
 
-`XMLParser._parse_attr` (`src/wcf/xml2records.py:183`) suit la même logique,
+`XMLParser._parse_attr` (`src/wcf/xml2records.py:88`) suit la même logique,
 avec une branche dédiée aux déclarations : `xmlns:x` donne
 `DictionaryXmlnsAttributeRecord` ou `XmlnsAttributeRecord` selon que l'URI
 est indexée, `xmlns` nu donne les variantes `Short*`.
@@ -6233,7 +6233,7 @@ enfants d'un élément **sauf** si le dernier enfant était un record de texte
 **`CommentRecord`** (`base.py:155`) porte un `Utf8String`. Le décodage
 fonctionne : `b'\x02\x05hello'` se relit `<!-- hello -->`. L'encodage est en
 revanche **hors d'atteinte** : `XMLParser.handle_comment`
-(`src/wcf/xml2records.py:274`) référence une variable `data` non définie et
+(`src/wcf/xml2records.py:179`) référence une variable `data` non définie et
 lèverait un `NameError`, mais la question ne se pose pas car le parseur
 Expat de `src/wcf/html_parser.py:27` n'enregistre que `StartElementHandler`,
 `EndElementHandler` et `CharacterDataHandler` : aucun `CommentHandler` n'est
@@ -6389,11 +6389,12 @@ est correct.
 > XML texte intermédiaire est alors invalide au sens de l'infoset attendu,
 > et le nom de classe se retrouve interprété comme un élément par
 > `ET.fromstring`. Le défaut est **latent** : l'encodeur ne produit jamais
-> ces records, `_store_data` (`src/wcf/xml2records.py:109`) écarte
-> explicitement les `EmptyTextRecord`, et le module `ActiveDirectory` de
-> PowerShell n'en émet pas non plus dans les échanges observés sur ce dépôt.
-> Il se réveillerait avec un client utilisant les listes typées de
-> `[MS-NBFX]`.
+> `StartList` ni `EndList`, et `EmptyText` seulement pour une valeur
+> d'attribut vide, `_store_data` (`src/wcf/xml2records.py:73`) l'écarte d'un
+> contenu d'élément, et le module `ActiveDirectory` de PowerShell n'en émet
+> pas non plus dans les échanges observés sur ce dépôt. Il se réveillerait
+> avec un client utilisant les listes typées de `[MS-NBFX]`, ou à la
+> relecture par ce projet d'un attribut vide qu'il a émis.
 
 ### Correction du tableau de la documentation existante
 
@@ -6418,27 +6419,30 @@ de plusieurs octets, puisque `Int8` consomme 1 octet de charge utile là où
 
 Le catalogue ci-dessus décrit ce que le **décodeur** sait lire.
 L'**encodeur** de ce projet, lui, n'emprunte qu'un sous-ensemble : recherche
-exhaustive des instanciations dans `src/wcf/xml2records.py`.
+exhaustive des instanciations dans `src/wcf/xml2records.py` et `src/nbfx/`.
+Un record typé n'est émis que si le texte qu'il restitue au décodage est
+exactement le texte d'origine (cf. « Choix du record de texte à l'encodage
+»).
 
 | Record | Lu | Émis | Déclencheur à l'encodage |
 |---|---|---|---|
-| `Zero`, `One` | oui | oui | texte `0` ou `1` |
-| `False`, `True` | oui | oui | `false` / `true`, insensible à la casse |
-| `Int8/16/32/64`, `UInt64` | oui | oui | `int_reg`, par plage de valeur |
-| `Double` | oui | oui | `float_reg` |
+| `Zero`, `One` | oui | oui | texte exactement `0` ou `1` |
+| `False`, `True` | oui | oui | texte exactement `false` / `true`, en minuscules |
+| `Int8/16/32/64`, `UInt64` | oui | oui | entier décimal canonique, par plage de valeur |
+| `Double` | oui | **non** | aucun : ses caractères au décodage ne sont pas garantis |
 | `Float` | oui | **non** | aucun |
 | `Decimal` | oui | **non** | aucun |
-| `Datetime` | oui | oui | `datetime_reg` |
+| `Datetime` | oui | oui | date, ou date-heure sans zone ou en `Z`, sous forme canonique |
 | `TimeSpan` | oui | **non** | aucun |
 | `Chars8/16/32` | oui | **non** | aucun |
-| `UnicodeChars8/16/32` | oui | oui | repli textuel |
-| `Bytes8/16/32` | oui | oui | heuristique base64 |
+| `UnicodeChars8/16/32` | oui | oui | repli : tout texte qu'aucun record typé ne restitue |
+| `Bytes8/16/32` | oui | oui | base64 canonique |
 | `Dictionary` | oui | oui | chaîne présente dans `inverted_dict` |
-| `UniqueId`, `Uuid` | oui | oui | `urn:uuid:` / GUID nu |
-| `QNameDictionary` | oui | oui | `x:` + nom de dictionnaire |
+| `UniqueId`, `Uuid` | oui | oui | `urn:uuid:` + GUID / GUID nu, en minuscules |
+| `QNameDictionary` | oui | oui | lettre minuscule + `:` + nom de dictionnaire |
 | `Bool` | oui | **non** | aucun (`true`/`false` passent par `TrueText`) |
 | `StartList`, `EndList` | oui | **non** | aucun |
-| `EmptyText` | oui | **non** | construit puis écarté (`xml2records.py:109`) |
+| `EmptyText` | oui | oui | valeur d'attribut vide ; écarté d'un contenu d'élément |
 | `Comment` | oui | **non** | aucun handler Expat de commentaire |
 | `Array` | oui | **non** | aucun |
 
@@ -6461,17 +6465,17 @@ data & 0x3FFFFFFFFFFFFFFF`.
 |---|---|---|
 | 0 | `Unspecified` | horodatage sans suffixe |
 | 1 | `Utc` | suffixe `Z` |
-| 2 | `Local` | décalage explicite `+hh:mm` / `-hh:mm` |
+| 2 | `Local` | jamais : il représente le décalage du décodeur, inconnu ici |
 | 3 | non utilisé | jamais produit |
 
-La détection du suffixe est faite par `_parse_datetime_to_ticks`
-(`src/wcf/xml2records.py:29`) : `Z` final donne `tz = 1` ; une chaîne d'au
-moins 6 caractères dont le sixième en partant de la fin (`head[-6]`) est `+`
-ou `-` et dont le troisième en partant de la fin (`head[-3]`) est `:` donne
-`tz = 2` ; sinon `tz = 0` (`xml2records.py:32-37`). La conversion en ticks
-utilise la constante `_DOTNET_EPOCH_OFFSET_SECONDS = 62135596800`
-(`src/wcf/xml2records.py:26`), soit le nombre de secondes entre `0001-01-01`
-et l'époque Unix.
+La lecture du texte est faite par `datetime_ticks`
+(`src/nbfx/datetime_text.py:51-63`), selon le motif `DATETIME_PATTERN`
+(`datetime_text.py:14-15`) : une date, éventuellement une heure avec jusqu'à
+sept chiffres de fraction, éventuellement un `Z` final, qui donne `tz = 1` ;
+sans `Z`, `tz = 0`. Une date impossible (`2026-02-30`) ou un décalage
+explicite (`+02:00`) ne donne aucun record `DateTime` : le texte part en
+caractères. Les ticks sont comptés depuis `DOTNET_EPOCH`, `0001-01-01`
+(`datetime_text.py:7`), soit 62135596800 secondes avant l'époque Unix.
 
 Exemple entièrement vérifié, `2026-08-07T10:00:00Z` :
 
@@ -6487,27 +6491,26 @@ octets emis : 96 00 90 B1 A4 6A F4 DE 48
               DatetimeTextRecord
 ```
 
-Trois bornes utiles, tirées des doctests du module : `0` tick vaut
-`0001-01-01T00:00:00` (`text.py:541`), `621355968000000000` ticks valent
-`1970-01-01T00:00:00`, donc l'époque Unix (`text.py:539`), et la charge
-utile `FF 3F 37 F4 75 28 CA 2B`, soit `0x2BCA2875F4373FFF` en
-petit-boutiste, vaut `9999-12-31T23:59:59.999999` (`text.py:567`).
+Trois bornes utiles, tirées des doctests de `DatetimeTextRecord`
+(`src/wcf/records/text.py:552`) : `0` tick se rend `0001-01-01`,
+`621355968000000000` ticks se rendent `1970-01-01` (l'époque Unix, à minuit,
+donc sans heure) et la charge utile `FF 3F 37 F4 75 28 CA 2B`, soit
+`0x2BCA2875F4373FFF` en petit-boutiste, se rend
+`9999-12-31T23:59:59.9999999`.
 
-> **Écart vérifié.** `DatetimeTextRecord.__str__` (`text.py:537`) ignore
-> `self.tz` : il reconstruit la date à partir des seuls ticks et rend un ISO
-> 8601 **sans suffixe**. Une requête client portant `2026-08-07T10:00:00Z`
-> est donc restituée `2026-08-07T10:00:00` au XML texte intermédiaire, et la
-> couche `classes/parsing/` ne voit jamais le `Z`. Contrôle exécuté sur un
-> aller-retour complet `<a:V>2026-08-07T10:00:00Z</a:V>` : le record émis
-> est bien un `0x97` (`DatetimeTextWithEndElement`) porteur de `tz = 1`,
-> mais la relecture par `print_records` rend
-> `<a:V>2026-08-07T10:00:00</a:V>`. Le chemin d'écriture (serveur vers
-> client) est donc correct sur le fil : le défaut est purement dans le rendu
-> textuel, et unidirectionnel. Second écart, même méthode :
-> `datetime.timedelta(microseconds=ticks // 10)` perd les ticks non
-> multiples de 10, soit une résolution ramenée de 100 ns à 1 microseconde.
-> Sans impact sur les attributs AD, dont la granularité utile est la
-> seconde.
+> **Rendu conforme à `[MC-NBFX]` 2.2.3.12.** `DatetimeTextRecord.__str__`
+> (`text.py:559`) délègue à `datetime_text`
+> (`src/nbfx/datetime_text.py:20-26`) : date seule à minuit, fraction de
+> seconde jusqu'à sept chiffres sans zéro final, puis `Z` pour `tz = 1` et
+> le décalage local du décodeur pour `tz = 2`. Contrôle exécuté sur un
+> aller-retour complet `<a:V>2026-08-07T10:00:00Z</a:V>` : record `0x97`
+> (`DatetimeTextWithEndElement`) porteur de `tz = 1`, relu
+> `2026-08-07T10:00:00Z`. L'encodeur s'appuie sur ce rendu pour décider
+> qu'un texte peut voyager en `DateTime`. Jusqu'à la version 1.0.5,
+> `__str__` ignorait `tz`, rendait toujours l'heure et comptait en
+> microsecondes : le `Z` disparaissait à la relecture, minuit se rendait
+> `T00:00:00`, et les ticks non multiples de 10 étaient perdus. La couche
+> `classes/parsing/` voit désormais le `Z` d'une requête client.
 
 #### TimeSpan
 
@@ -6583,20 +6586,22 @@ Le choix ne change que le volume.
 | Encodage | UTF-8 | UTF-16LE |
 | Longueur préfixée | 1 / 2 / 4 octets | 1 / 2 / 4 octets |
 | Coût d'un caractère latin | 1 octet | 2 octets |
-| Émis par cet encodeur | jamais | toujours |
+| Émis par cet encodeur | jamais | tout texte sans record typé fidèle |
 | Échappement XML au rendu | oui (`escape`) | non |
 
-> **Choix de cette implémentation.** `XMLParser._parse_data`
-> (`src/wcf/xml2records.py:175`) utilise systématiquement
-> `UnicodeChars8/16/32` comme repli textuel. Aucun chemin de l'encodeur ne
-> produit de `Chars8/16/32TextRecord`, vérifié par recherche exhaustive des
-> instanciations dans `src/wcf/xml2records.py`. Toute valeur d'annuaire
-> sortante est donc transmise en UTF-16 : c'est correct, mais représente le
-> double du volume nécessaire pour du texte latin. `[MS-NBFX]` n'impose ni
-> ne recommande l'une des deux familles ; la répartition réelle `Chars*` /
-> `UnicodeChars*` dans le trafic entrant Windows **n'a pas été mesurée sur
-> une capture de ce dépôt** et ne doit pas être affirmée. Piste de phase 5,
-> sans risque d'interopérabilité.
+> **Choix de cette implémentation.** `chars_record`
+> (`src/nbfx/typed_text.py:54-59`) utilise systématiquement
+> `UnicodeChars8/16/32` comme repli textuel, choisi d'après la longueur
+> UTF-16 ; une surrogate isolée, qu'une chaîne .NET peut contenir, est
+> transmise telle quelle. Aucun chemin de l'encodeur ne produit de
+> `Chars8/16/32TextRecord`, vérifié par recherche exhaustive des
+> instanciations dans `src/wcf/xml2records.py` et `src/nbfx/`. Toute valeur
+> d'annuaire sortante sans record typé fidèle est donc transmise en UTF-16 :
+> c'est correct, mais représente le double du volume nécessaire pour du
+> texte latin. `[MS-NBFX]` n'impose ni ne recommande l'une des deux familles
+> ; la répartition réelle `Chars*` / `UnicodeChars*` dans le trafic entrant
+> Windows **n'a pas été mesurée sur une capture de ce dépôt** et ne doit pas
+> être affirmée. Piste de phase 5, sans risque d'interopérabilité.
 
 > **Défaut vérifié dans le sens du décodage.** L'échappement XML n'est
 > appliqué que par `Chars8TextRecord.__str__` (`text.py:597`, via la
@@ -6620,93 +6625,102 @@ Le choix ne change que le volume.
 > `B6 08 FF FE 61 00 62 00 63 00` et se relit `abc`, le caractère de tête
 > est perdu. Cas de figure marginal pour de l'annuaire AD.
 
-#### Heuristique de typage à l'encodage et effet base64
+#### Choix du record de texte à l'encodage
 
-`XMLParser._parse_data` (`src/wcf/xml2records.py:117`) déduit le record de
-texte de la **forme** de la chaîne, jamais d'un type déclaré. L'ordre des
-tests est celui de la chaîne `if`/`elif` des lignes 127 à 172 ; le repli
-textuel des lignes 175 à 181 est atteint lorsqu'aucune branche n'a rendu de
-valeur.
+Un record de texte typé ne porte pas une valeur abstraite : il **représente
+des caractères fixés** par `[MC-NBFX]` 2.2.3. `TrueText` vaut `true`,
+`Int16Text` vaut l'écriture décimale canonique de son entier, `UuidText`
+vaut le GUID en minuscules, `Bytes8Text` vaut le base64 de ses octets. Un
+décodeur conforme restitue ces caractères, et non le texte que l'émetteur
+avait sous la main.
 
-| Rang | Test | Ligne | Record produit |
+`XMLParser._parse_data` (`src/wcf/xml2records.py:83-86`) écarte le seul
+blanc entre éléments, puis délègue à `text_record`
+(`src/nbfx/typed_text.py:43-50`). Celui-ci essaie les candidats dans l'ordre
+ci-dessous et ne retient un record que si `str(record)`, c'est-à-dire le
+texte que le record restitue, est **exactement** le texte d'origine. À
+défaut, le texte part en caractères (`chars_record`). La fonction ne lève
+jamais d'exception, quel que soit le texte.
+
+| Rang | Candidat | Fichier | Record essayé |
 |---|---|---|---|
-| 1 | `data == '0'` | 127 | `ZeroTextRecord` |
-| 2 | `data == '1'` | 129 | `OneTextRecord` |
-| 3 | `data.lower == 'false'` | 131 | `FalseTextRecord` |
-| 4 | `data.lower == 'true'` | 133 | `TrueTextRecord` |
-| 5 | `x:` + nom de dictionnaire | 135 | `QNameDictionaryTextRecord` |
-| 6 | `uniqueid_reg` (`urn:uuid:`) | 137 | `UniqueIdTextRecord` |
-| 7 | `uuid_reg` (GUID nu) | 140 | `UuidTextRecord` |
-| 8 | `int_reg` | 143 | `Int8/16/32/64/UInt64TextRecord` |
-| 9 | `data == ''` | 155 | `EmptyTextRecord` (puis écarté) |
-| 10 | `b64` | 157 | `Bytes8/16/32TextRecord` |
-| 11 | `float_reg` | 166 | `DoubleTextRecord` |
-| 12 | `data in inverted_dict` | 168 | `DictionaryTextRecord` |
-| 13 | `datetime_reg` | 170 | `DatetimeTextRecord` |
-| 14 | repli | 175 | `UnicodeChars8/16/32TextRecord` |
+| 1 | `constant_record` | `src/nbfx/text_candidates.py:54` | `Zero`, `One`, `False`, `True` |
+| 2 | `dictionary_record` | `src/nbfx/text_candidates.py:94` | `Dictionary`, `QNameDictionary` |
+| 3 | `uuid_record` | `src/nbfx/text_candidates.py:71` | `UniqueId`, `Uuid` |
+| 4 | `integer_record` | `src/nbfx/text_candidates.py:60` | `Int8/16/32/64`, `UInt64` |
+| 5 | `datetime_record` | `src/nbfx/typed_text.py:28` | `Datetime` (`tz` 0 ou 1) |
+| 6 | `bytes_record` | `src/nbfx/text_candidates.py:79` | `Bytes8/16/32` |
+| 7 | `chars_record` | `src/nbfx/typed_text.py:54` | `UnicodeChars8/16/32` |
 
-Les expressions rationnelles sont définies en `xml2records.py:55-61`. Deux
-d'entre elles méritent d'être lues attentivement : `int_reg` vaut
-`^-?[1-9]\d*$`, donc exclut tout entier à zéro de tête ; `base64_reg` vaut
-`^[a-zA-Z0-9/+]*={0,2}$`, donc accepte toute chaîne alphanumérique.
+Les plages des entiers sont celles de `[MC-NBFX]` (`INTEGER_RECORDS`,
+`text_candidates.py:41-45`) : `Int64` couvre `[-2^63, 2^63)`, `UInt64`
+`[2^63, 2^64)`. La comparaison ne vaut que si `str(record)` rend bien ce que
+la spécification prescrit ; ses exemples (`AQID`, `/w==`, `-128`, GUID en
+minuscules) et les rendus `DateTime` sont repris par
+`tests/unit/test_wcf_value_fidelity.py`.
 
-Le test base64 (`xml2records.py:122`) est appliqué **avant** la chaîne de
-décision, à titre de pré-calcul, et sa branche passe **avant** la recherche
-dans le dictionnaire. Il est très permissif : toute chaîne composée
-uniquement de `[A-Za-z0-9+/]`, avec un éventuel `=` ou `==` final, et que
-`base64.b64decode` accepte, devient un `Bytes8/16/32TextRecord`.
+`Double`, `Float` et `Decimal` ne sont jamais émis. La spécification décrit
+le texte d'un `DoubleText` comme la forme la plus courte qui se relit à
+l'identique, mais son propre exemple, `2.7182818284590451`, n'est pas cette
+forme la plus courte : rien ne garantit donc les caractères qu'un décodeur
+rendra. C'est **notre lecture** de la spécification, non une mesure. Un
+nombre décimal part en caractères. `DateTime` n'est jamais émis avec `tz =
+2`, qui représente le décalage local du **décodeur**.
+
 Aller-retour complet mesuré, valeur par valeur, à travers `XMLParser.parse`
-puis `Record.parse` et `print_records` :
+puis `Record.parse` et `print_records`, en texte d'élément comme en valeur
+d'attribut :
 
 | Valeur d'annuaire | Octet émis | Record | Valeur relue |
 |---|---|---|---|
-| `user` | `0x9F` | `Bytes8Text+EE` | `user` |
-| `computer` | `0x9F` | `Bytes8Text+EE` | `computer` |
-| `organizationalPerson` | `0x9F` | `Bytes8Text+EE` | `organizationalPerson` |
-| `Envelope` | `0x9F` | `Bytes8Text+EE` | `Envelope` |
-| `Administrator` | `0xB7` | `UnicodeChars8Text+EE` | `Administrator` |
-| `top`, `group`, `person` | `0xB7` | `UnicodeChars8Text+EE` | inchangé |
-| `CN=Users,DC=x,DC=y` | `0xB7` | `UnicodeChars8Text+EE` | inchangé |
-| `S-1-5-21-1-2-3-500` | `0xB7` | `UnicodeChars8Text+EE` | inchangé |
-| `512` | `0x8B` | `Int16Text+EE` | `512` |
-| `007` | `0x93` | `DoubleText+EE` | **`7`** |
-| `0123456789` | `0x93` | `DoubleText+EE` | **`123456789`** |
+| `user`, `computer`, `organizationalPerson`, `TRUE` | `0x9F` | `Bytes8Text+EE` | inchangée |
+| `Envelope` | `0xAB` | `DictionaryText+EE` | inchangée |
+| `Administrator`, `top` | `0xB7` | `UnicodeChars8Text+EE` | inchangée |
+| `CN=Users,DC=x,DC=y`, `S-1-5-21-1-2-3-500` | `0xB7` | `UnicodeChars8Text+EE` | inchangée |
+| `512` | `0x8B` | `Int16Text+EE` | inchangée |
+| `007`, `0123456789`, `1.50`, `ab==`, `INFOS` | `0xB7` | `UnicodeChars8Text+EE` | inchangée |
+| GUID en majuscules | `0xB7` | `UnicodeChars8Text+EE` | inchangée |
+| `-9223372036854775809` | `0xB7` | `UnicodeChars8Text+EE` | inchangée |
+| `2026-08-07T10:00:00Z` | `0x97` | `DatetimeText+EE` | inchangée |
+| `2026-08-07T10:00:00+02:00` | `0xB7` | `UnicodeChars8Text+EE` | inchangée |
 
-Un `objectClass` valant `user` part donc sur le fil en `base64Binary` au
-lieu de `string`. **Cela reste sans effet observable** :
-`Bytes8TextRecord.__str__` (`text.py:749`) ré-encode en base64, et pour
-toute longueur multiple de 4 sans remplissage la transformation est
-exactement inverse, le lecteur retrouve `user`. Le type consommé par les
-cmdlets provient de l'attribut `xsi:type` porté par `<ad:value>` ; cette
-dernière affirmation découle du contrat de sérialisation `[MS-ADDM]` et
-**n'a pas été mesurée** sur un client de ce dépôt.
+`user` et `TRUE` restent des `Bytes8Text` : ce sont des base64 canoniques de
+3 octets, que `Bytes8TextRecord.__str__` ré-encode à l'identique, donc sans
+perte. Le type consommé par les cmdlets provient de l'attribut `xsi:type`
+porté par `<ad:value>` ; cette dernière affirmation découle du contrat de
+sérialisation `[MS-ADDM]` et **n'a pas été mesurée** sur un client de ce
+dépôt.
 
-Le cas non réversible existe cependant : une chaîne base64 **non canonique**
-avec remplissage perd de l'information. Contrôle exécuté : `ab==` se décode
-en un octet `0x69` et se ré-encode `aQ==`. Une valeur d'annuaire de la forme
-`xy==` serait donc altérée. La parade est de restreindre le test base64 aux
-longueurs multiples de 4 sans remplissage, ou de le déplacer après la
-recherche dans le dictionnaire.
+Le blanc seul entre deux éléments n'est pas un contenu et reste écarté. Tout
+autre texte, blancs de tête et de fin compris, est transmis tel quel ; une
+valeur d'attribut aussi, même réduite à un blanc. Expat normalise toutefois
+les fins de ligne et les tabulations d'une valeur d'attribut avant
+l'encodeur (XML 1.0, §3.3.3).
 
-#### Deux défauts vérifiés de la chaîne de typage
+#### Défauts corrigés de l'ancienne chaîne de typage (1.0.5 et antérieures)
 
-> **Corruption des entiers à zéro de tête.** `int_reg` refusant `^-?[1-9]`,
-> une valeur comme `007` échappe à la branche entière, mais satisfait
-> `float_reg` et devient un `DoubleTextRecord`. Contrôle exécuté sur
-> `<a:V>007</a:V>` : le flux émis est `5E 01 56 93 00 00 00 00 00 00 1C 40`
-> (un double IEEE 754 valant 7,0) et la relecture rend `7`. De même
-> `0123456789` devient `123456789`. Tout attribut d'annuaire dont la valeur
-> textuelle est un nombre décimal à zéro de tête (`employeeID`,
-> `postalCode`, certains identifiants métier) est donc **altéré en sortie**.
-> C'est, de tous les écarts recensés dans ce chapitre, le seul qui produise
-> une valeur fausse sur un chemin nominal. **Débordement `Int64` non
-> gardé.** La borne inférieure de la branche 64 bits est écrite `-2**64 <=
-> val` (`xml2records.py:151`) au lieu de `-2**63`. Contrôle exécuté :
-> `-9223372036854775809` est routé vers `Int64TextRecord`, dont `to_bytes`
-> lève alors `struct.error: 'q' format requires -9223372036854775808 <=
-> number <= 9223372036854775807`. L'exception remonte au dispatcher, qui la
-> traduit en fault SOAP. La fenêtre concernée, `[-2^64, -2^63)`, ne
-> correspond à aucune valeur d'annuaire réaliste ; le défaut est **latent**.
+Jusqu'à la version 1.0.5, `_parse_data` déduisait le record de la **forme**
+du texte, par une chaîne `if`/`elif` d'expressions rationnelles, après avoir
+retiré les blancs de tête et de fin. Le record choisi pouvait alors
+restituer d'autres caractères que ceux de l'annuaire. Valeurs observées sur
+un client, puis reproduites sur le code de la version 1.0.5 :
+
+| Valeur d'annuaire | Record choisi | Valeur relue par le client |
+|---|---|---|
+| `TRUE` / `False` | `TrueText` / `FalseText` (test insensible à la casse) | `true` / `false` |
+| `01234`, `007` | `DoubleText` (`int_reg` refusait le zéro de tête) | `1234`, `7` |
+| `1.50` | `DoubleText` | `1.5` |
+| GUID en majuscules | `UuidText` | GUID en minuscules |
+| `ab==` | `Bytes8Text` (base64 non canonique) | `aQ==` |
+| `INFOS` | `DoubleText`, via `float('INFOS')` | fault `could not convert string to float: 'INFOS'` |
+
+Le dernier cas tenait à la précédence de l'alternance dans
+`^-?(INF)|(NaN)|(\d+(\.\d+)?)$` : toute chaîne commençant par `INF`
+satisfaisait le test, puis `float` levait une `ValueError` qui faisait
+échouer la réponse entière. La borne inférieure de la branche 64 bits était
+en outre écrite `-2**64` au lieu de `-2**63`, et `-9223372036854775809`
+levait `struct.error`. Toutes ces valeurs partent désormais en caractères ;
+`documentation/06-depannage.md` §14 décrit le symptôme.
 
 ## Le dictionnaire statique (MS-NBFS)
 
@@ -6790,7 +6804,8 @@ types XSD. Elle ne contient **aucun** vocabulaire ADWS.
 compréhension `{v: k for k, v in dictionary.items}`. Vérification effectuée
 : les deux tables comptent 487 entrées, donc **aucune valeur n'est
 dupliquée** et l'inversion est bijective. C'est cette table qui pilote
-toutes les décisions d'indexation de `src/wcf/xml2records.py`.
+toutes les décisions d'indexation de `src/wcf/xml2records.py` et de
+`src/nbfx/text_candidates.py`.
 
 Neuf entrées sont des chaînes d'un seul caractère (`s`, `a`, `c`, `e`, `k`,
 `o`, `r`, `t`, `u`), destinées à indexer des **préfixes** littéraux. Effet
@@ -6979,7 +6994,7 @@ endroit est le durcissement le plus rentable de toute la couche.
         |
         | classes/handlers/dispatcher.py:47
         v
-  XMLParser.parse(response_xml)         src/wcf/xml2records.py:313
+  XMLParser.parse(response_xml)         src/wcf/xml2records.py:218
         |  (Expat -> arbre de Record)
         v
   dump_records(records)                 src/wcf/records/__init__.py:90
@@ -7020,7 +7035,7 @@ le reste de l'interface historique (`handle_charref`, `handle_entityref`,
 caractères et d'entités lui-même et les livre via `CharacterDataHandler`.
 Cela explique aussi que `self.interesting` conserve toujours la valeur
 `INTERESTING_NORMAL` (`src/wcf/constants.py:6`) et que le drapeau `is_cdata`
-testé en `xml2records.py:257` soit toujours faux.
+posé en `xml2records.py:162` soit toujours faux.
 
 Une dernière subtilité : `feed` appelle `self._parser.Parse(data, False)`
 (`html_parser.py:38`), donc en mode non final, et `close` n'est jamais
@@ -7458,11 +7473,11 @@ routage et ne fabriquent aucune enveloppe (`crud.py`, `transfer.py`,
 
 - **Famille A : `SoapEnvelope.wrap`, appelée via `self.envelope.wrap`.**
   Vingt-quatre handlers, dont `create.py:90`, `modify.py:75`,
-  `delete.py:32`, `get_status.py:30`, `renew.py:28`, `schema.py:76`,
+  `delete.py:32`, `get_status.py:30`, `renew.py:28`, `schema.py:72`,
   `groups.py:38`, `set_password.py:24`, `get_version.py:20`,
   `subscribe.py:27` et l'ensemble des handlers d'actions personnalisées.
   L'alias `self.envelope` est posé une fois pour toutes dans
-  `BaseHandler.__init__` (`classes/handlers/base.py:26`). `wrap` déclare les
+  `BaseHandler.__init__` (`classes/handlers/base.py:31`). `wrap` déclare les
   onze préfixes de `NS_DECL` et échappe `action` et `relates_to` avec
   `html.escape` (`soap_envelope.py:38-39`).
 - **Famille B : enveloppes écrites à la main.** Quatre handlers construisent
@@ -7730,7 +7745,7 @@ Dans ce projet, **vingt-deux handlers sur vingt-huit** portent cette valeur
 dans une constante de classe `REPLY_ACTION`. Les six autres ne l'ont pas :
 `GetHandler`, `EnumerateHandler`, `PullHandler` et `ReleaseHandler` écrivent
 l'URI en dur dans leur enveloppe manuelle, `SchemaHandler` la construit dans
-une variable locale (`schema.py:75`) et `GroupHandler` la calcule à
+une variable locale (`schema.py:71`) et `GroupHandler` la calcule à
 l'exécution (`groups.py:37`). Le catalogue plus bas donne les vingt-huit
 valeurs avec leur ancrage exact.
 
@@ -7879,7 +7894,7 @@ Conséquences, à connaître :
   par construction (il parle au `SamDB` local). `InstanceIndex`
   (`classes/directory/instance_index.py`) enregistre bien deux instances,
   `primary` (`localhost:389`, `NTDS`) et `gc` (`localhost:3268`, `GC`), et
-  `ServiceContext` l'expose (`classes/server/service_context.py:17`), mais
+  `ServiceContext` l'expose (`classes/server/service_context.py:21`), mais
   **aucun handler ne consulte cette table** pour router une requête. Le
   service accepte donc n'importe quelle valeur d'`ad:instance`, y compris
   aucune. C'est une simplification, pas un bug : il n'y a rien d'autre à
@@ -7889,7 +7904,7 @@ Conséquences, à connaître :
   connexion, pas par un en-tête SOAP, cf. `connection.py:73`, qui construit
   le `session_info` transmis au dispatcher (`connection.py:77`), lequel le
   pousse dans chaque `BaseHandler` via le `HandlerRegistry`
-  (`handler_registry.py:12`) puis dans `SambaDB` (`base.py:21`). Toute
+  (`handler_registry.py:12`) puis dans `SambaDB` (`base.py:25`). Toute
   mention d'un en-tête `identity` serait une invention.
 - **Un en-tête `mustUnderstand` propre à une action personnalisée est
   ignoré.** le contrat SetPassword du service Microsoft déclare un en-tête
@@ -7996,7 +8011,7 @@ Les handlers sont instanciés **une fois par connexion**, à la construction
 du registre (`handler_registry.py:11-13`), donc une fois par process fils du
 `ForkingTCPServer`. C'est cohérent avec l'invariant projet « jamais de
 `SamDB` au niveau module » : chaque `BaseHandler.__init__`
-(`classes/handlers/base.py:19-29`) construit son propre `SambaDB`.
+(`classes/handlers/base.py:23-33`) construit son propre `SambaDB`.
 
 Si aucun handler ne répond, `ADWSDispatcher._invoke` (`dispatcher.py:37-43`)
 lève une `ADWSException` dont le message énumère toutes les clés connues, ce
@@ -8188,7 +8203,7 @@ Vingt-huit lignes pour vingt-neuf clés : `Search` n'y figure pas, car
 | `GetVersion` | `CA/TopologyManagement/GetVersionResponse` | `get_version.py:8` |
 | `MoveADOperationMasterRole` | `CA/TopologyManagement/…Response` | `move_operation_master_role.py:14` |
 | `ChangeOptionalFeature` | `CA/TopologyManagement/…Response` | `change_optional_feature.py:15` |
-| `Schema` | `…/2008/1/ActiveDirectory/SchemaResponse` | `schema.py:75` |
+| `Schema` | `…/2008/1/ActiveDirectory/SchemaResponse` | `schema.py:71` |
 | `Groups` | `CA/AccountManagement/{Added,Removed}MemberResponse` | `groups.py:37` |
 
 `GroupHandler` est le seul dont l'action de réponse est **calculée à
@@ -8617,7 +8632,7 @@ noms `AD`.
 > **Écart majeur, à corriger en priorité.** Ni `TypedFaults` ni les
 > constantes de `fault_codes.py` **ne sont utilisées par un seul handler** à
 > ce jour. `BaseHandler.__init__` expose `self.typed_faults`
-> (`classes/handlers/base.py:28`), mais aucune sous-classe ne l'appelle. En
+> (`classes/handlers/base.py:33`), mais aucune sous-classe ne l'appelle. En
 > pratique, **toutes** les fautes émises sont soit `directory_error`, soit
 > `custom_action_fault`, soit `invalid_enumeration_context`, soit la faute
 > générique du dispatcher. L'infrastructure typée existe et est correcte ;
@@ -8776,7 +8791,7 @@ point unique par lequel passe tout message applicatif. Sa séquence :
   [4] handler.handle(context) -> str        classes/handlers/*.py
         │     XML SOAP complet (enveloppe + header + body)
         ▼
-  [5] XMLParser.parse(response_xml)         src/wcf/xml2records.py:313
+  [5] XMLParser.parse(response_xml)         src/wcf/xml2records.py:218
         │     XML texte → liste de records WCF
         ▼
   [6] dump_records(records)                 src/wcf/records/__init__.py:90
@@ -8840,7 +8855,7 @@ Points structurants :
 Enfin, deux familles de handlers **n'atteignent jamais le chemin d'erreur du
 dispatcher** parce qu'elles rattrapent tout localement et retournent une
 faute déjà construite : les handlers CRUD/CA (via `FaultBuilder`) et
-`GetHandler` (via `build_soap_fault`, `classes/handlers/base.py:39-40`).
+`GetHandler` (via `build_soap_fault`, `classes/handlers/base.py:46-47`).
 Seuls `EnumerateHandler`, `PullHandler` et `ReleaseHandler` laissent
 délibérément remonter une `ADWSException`.
 
@@ -9313,7 +9328,7 @@ chacun. Conséquences à connaître :
 - le second candidat `f"{obj_ref},{self.naming_context}"` (`get.py:214`) est
   **du code mort** : il est gardé par `hasattr(self, 'naming_context')`
   (`get.py:213`) et ni `BaseHandler.__init__`
-  (`classes/handlers/base.py:19-29`) ni `GetHandler` ne définissent cet
+  (`classes/handlers/base.py:23-33`) ni `GetHandler` ne définissent cet
   attribut, le contexte de nommage n'est accessible que par la méthode
   `self.db.naming_context`. Un DN relatif n'est donc jamais complété ;
 - tout **autre GUID** n'est pas converti en DN : la recherche LDB échoue et
@@ -9635,7 +9650,7 @@ le préfixe `ad:` reste attaché au nom.
 `AttributeRenderer._normalize_request` (`xml_renderer.py:61-73`) sait
 pourtant retirer les deux, mais n'est jamais sollicité : le paramètre
 `requested` de `render_attributes` n'est passé par **aucun** des quatre
-appelants (`get.py:142`, `schema.py:70`, `object_projector.py:23` et `:31`).
+appelants (`get.py:142`, `schema.py:66`, `object_projector.py:23` et `:31`).
 C'est du code mort. Le filtrage effectif a lieu en amont, dans
 `GetHandler._prepare_attributes` (`get.py:67-77`), par comparaison en
 minuscules et sans dépréfixage : un
@@ -9918,129 +9933,126 @@ La preuve que ce sont deux axes indépendants tient dans une contrainte forte
 du client : le désérialiseur de valeurs du client n'accepte que deux jetons,
 `xsd:string` et `xsd:base64Binary`, et lève `UnknownAttributeType` sur tout
 autre. Un entier, un booléen ou une date voyagent donc en `xsd:string` ;
-seul du binaire voyage en base64. Le dépôt encode cette règle explicitement
-dans `XSI_TYPE_BY_OID` (`src/serialization/syntax_constants.py:76-87`).
+seul du binaire voyage en base64. `[MS-ADDM]` 2.3.4 fixe la règle :
+`xsd:base64Binary` pour `OctetString`, `SidString`, `NTSecurityDescriptor`
+et `ReplicaLink`, `xsd:string` pour toutes les autres syntaxes. Le dépôt
+l'encode dans `BASE64_SYNTAXES`
+(`src/serialization/syntax_constants.py:36-38`).
 
-### L'énumération `DirectorySyntaxType` complète
+Les deux décisions partent pourtant d'une même donnée : le nom de syntaxe
+que rend `SyntaxRegistry.ldap_syntax_name_for`
+(`classes/serialization/syntaxes.py:26-34`). Il devient le `LdapSyntax`, et
+le codec de valeurs choisit l'encodage d'après lui.
 
-Telle que définie par le service Microsoft (23 membres, dans l'ordre de
-déclaration).
+### Les 23 syntaxes et leur définition dans le schéma
 
-| Membre | Émis par ce projet | Membre | Émis par ce projet |
-|---|---|---|---|
-| `Boolean` | oui | `NTSecurityDescriptor` | oui |
-| `Enumeration` | non | `NumericString` | non |
-| `Integer` | oui | `ObjectIdentifier` | oui |
-| `LargeInteger` | oui | `OctetString` | oui |
-| `AccessPoint` | non | `PrintableString` | non |
-| `DNString` | non | `SidString` | oui |
-| `ORName` | non | `TeletexString` | non |
-| `DNBinary` | non | `UnicodeString` | oui (défaut) |
-| `DSDNString` | oui | `UTCTimeString` | non |
-| `PresentationAddress` | non | `GeneralizedTimeString` | oui |
-| `ReplicaLink` | non | | |
-| `CaseString` | non | | |
-| `IA5String` | non | | |
+`[MS-ADTS]` 3.1.1.2.2.2 identifie chaque syntaxe par les attributs
+`attributeSyntax`, `oMSyntax` et, pour `2.5.5.7` et `2.5.5.14`,
+`oMObjectClass` de l'objet `attributeSchema` ; `[MS-ADDM]` 2.3.4 donne le
+nom porté par `LdapSyntax` et le `xsi:type`. Le dépôt reprend cette table
+dans `src/serialization/schema_syntax_table.py:31-60` ; `addm_syntax_name`
+(`:65-70`) la consulte.
 
-Dix membres sur vingt-trois sont produits. Les treize autres n'apparaissent
-pas dans `SYNTAX_NAME_BY_OID` ni dans `NAME_OVERRIDES`
-(`src/serialization/syntax_constants.py:104-132`) : un attribut de syntaxe
-`DNBinary` ou `ReplicaLink` sortira étiqueté `UnicodeString` par défaut.
+| `LdapSyntax` | `attributeSyntax` | `oMSyntax` | `oMObjectClass` | `xsi:type` |
+|---|---|---|---|---|
+| `Boolean` | `2.5.5.8` | 1 | — | `xsd:string` |
+| `Enumeration` | `2.5.5.9` | 10 | — | `xsd:string` |
+| `Integer` | `2.5.5.9` | 2 | — | `xsd:string` |
+| `LargeInteger` | `2.5.5.16` | 65 | — | `xsd:string` |
+| `AccessPoint` | `2.5.5.14` | 127 | `1.3.12.2.1011.28.0.702` | `xsd:string` |
+| `DNString` | `2.5.5.14` | 127 | `1.2.840.113556.1.1.1.12` | `xsd:string` |
+| `ORName` | `2.5.5.7` | 127 | `2.6.6.1.2.5.11.29` | `xsd:string` |
+| `DNBinary` | `2.5.5.7` | 127 | `1.2.840.113556.1.1.1.11` | `xsd:string` |
+| `DSDNString` | `2.5.5.1` | 127 | (`1.3.12.2.1011.28.0.714`) | `xsd:string` |
+| `PresentationAddress` | `2.5.5.13` | 127 | (`1.3.12.2.1011.28.0.732`) | `xsd:string` |
+| `ReplicaLink` | `2.5.5.10` | 127 | (`1.2.840.113556.1.1.1.6`) | `xsd:base64Binary` |
+| `CaseString` | `2.5.5.3` | 27 | — | `xsd:string` |
+| `IA5String` | `2.5.5.5` | 22 | — | `xsd:string` |
+| `NTSecurityDescriptor` | `2.5.5.15` | 66 | — | `xsd:base64Binary` |
+| `NumericString` | `2.5.5.6` | 18 | — | `xsd:string` |
+| `ObjectIdentifier` | `2.5.5.2` | 6 | — | `xsd:string` |
+| `OctetString` | `2.5.5.10` | 4 | — | `xsd:base64Binary` |
+| `PrintableString` | `2.5.5.5` | 19 | — | `xsd:string` |
+| `SidString` | `2.5.5.17` | 4 | — | `xsd:base64Binary` |
+| `TeletexString` | `2.5.5.4` | 20 | — | `xsd:string` |
+| `UnicodeString` | `2.5.5.12` | 64 | — | `xsd:string` |
+| `UTCTimeString` | `2.5.5.11` | 23 | — | `xsd:string` |
+| `GeneralizedTimeString` | `2.5.5.11` | 24 | — | `xsd:string` |
 
-### Table de correspondance exhaustive
+Entre parenthèses, une classe que le couple `attributeSyntax`/`oMSyntax`
+suffit à déterminer : le code ne la lit que pour `2.5.5.7` et `2.5.5.14`. Le
+schéma la porte encodée en BER (`[MS-ADTS]` le précise), et c'est sous cette
+forme binaire que la table la compare. Dans le schéma de Samba 4.22 du
+laboratoire, 1 499 objets `attributeSchema` relèvent tous de ces lignes ; 93
+sont des `Boolean`.
 
-Les identifiants de la colonne « OID interne » sont ceux définis dans
-`src/serialization/syntax_constants.py:3-12`. Attention : ce sont des **clés
-de répartition internes**, pas nécessairement les OID de syntaxe LDAP
-canoniques. En particulier `SYNTAX_DIRECTORY_STRING` vaut `2.5.4.3`, qui est
-en réalité l'OID du type d'attribut `cn` et non celui de *Directory String*
-(`1.3.6.1.4.1.1466.115.121.1.15`) ; il sert ici de sentinelle de repli.
+### L'ordre de résolution
 
-| Bucket (constante) | OID interne | `LdapSyntax` émis | `xsi:type` |
-|---|---|---|---|
-| `INTEGER_ATTRIBUTES` | `1.3.6.1.4.1.1466.115.121.1.27` | `Integer` | `xsd:string` |
-| `LARGE_INTEGER_ATTRIBUTES` | `1.2.840.113556.1.4.906` | `LargeInteger` | `xsd:string` |
-| `BOOLEAN_ATTRIBUTES` | `1.3.6.1.4.1.1466.115.121.1.7` | `Boolean` | `xsd:string` |
-| `GENERALIZED_TIME_ATTRIBUTES` | `1.3.6.1.4.1.1466.115.121.1.24` | `GeneralizedTimeString` | `xsd:string` |
-| `BINARY_ATTRIBUTES` | `1.3.6.1.4.1.1466.115.121.1.40` | `OctetString` | `xsd:base64Binary` |
-| `DN_ATTRIBUTES` | `1.3.6.1.4.1.1466.115.121.1.12` | `DSDNString` | `xsd:string` |
-| (non peuplé) | `1.2.840.113556.1.4.907` | `SidString` | `xsd:base64Binary` |
-| (non peuplé) | `1.3.6.1.4.1.1466.115.121.1.38` | `ObjectIdentifier` | `xsd:string` |
-| repli | `2.5.4.3` | `UnicodeString` | `xsd:string` |
+`ldap_syntax_name_for` répond, dans cet ordre :
 
-Deux constantes ne sont **jamais** produites par `syntax_for` car aucun
-attribut n'y est semé : `SYNTAX_SID` et `SYNTAX_OID_STRING`. Les attributs
-concernés obtiennent leur nom de syntaxe uniquement par la table de
-surcharges `NAME_OVERRIDES`, tandis que leur **encodage de valeur** suit le
-bucket dans lequel ils sont réellement placés. `objectSid` est ainsi dans
-`BINARY_ATTRIBUTES` (encodage base64, correct) mais étiqueté `SidString` par
-surcharge (correct aussi). Le résultat sur le fil est juste ; le chemin est
-indirect.
+1. Les surcharges `NAME_OVERRIDES`
+  (`src/serialization/syntax_constants.py:110-123`).
+2. Le schéma, par `SchemaSyntaxes.lookup`
+  (`classes/serialization/schema_syntaxes.py:26-29`).
+3. Les listes de repli `FALLBACK_SYNTAXES`
+  (`syntax_constants.py:126-128`), pour les noms que le schéma ne connaît
+  pas : les attributs du rootDSE, que `[MS-ADDM]` 2.3.4 laisse à
+  l'implémentation, et tous les attributs tant que le schéma n'a pu être lu.
+4. `UnicodeString`.
 
-Signalons également que `SYNTAX_GUID` et `SYNTAX_OCTET_STRING` partagent la
-**même valeur littérale** `1.3.6.1.4.1.1466.115.121.1.40`
-(`syntax_constants.py:4,12`) : ce sont deux noms du même bucket.
-
-### Table des surcharges `NAME_OVERRIDES`
-
-Source : `src/serialization/syntax_constants.py:119-132`.
-
-| Attribut | Bucket réel | `LdapSyntax` forcé |
+| Attribut | Syntaxe dans le schéma | `LdapSyntax` forcé |
 |---|---|---|
-| `objectSid` | binaire | `SidString` |
-| `sIDHistory` | binaire | `SidString` |
-| `tokenGroups` | binaire | `SidString` |
-| `tokenGroupsGlobalAndUniversal` | binaire | `SidString` |
-| `tokenGroupsNoGCAcceptable` | binaire | `SidString` |
-| `mS-DS-CreatorSID` | binaire | `SidString` |
-| `nTSecurityDescriptor` | binaire | `NTSecurityDescriptor` |
-| `msDS-AllowedToActOnBehalfOfOtherIdentity` | binaire | `NTSecurityDescriptor` |
-| `objectClass` | repli | `ObjectIdentifier` |
-| `supportedControl` | repli | `ObjectIdentifier` |
-| `supportedCapabilities` | repli | `ObjectIdentifier` |
-| `supportedExtension` | repli | `ObjectIdentifier` |
+| `objectSid` | `SidString` | `SidString` |
+| `sIDHistory` | `SidString` | `SidString` |
+| `tokenGroups` | `SidString` | `SidString` |
+| `tokenGroupsGlobalAndUniversal` | `SidString` | `SidString` |
+| `tokenGroupsNoGCAcceptable` | `SidString` | `SidString` |
+| `mS-DS-CreatorSID` | `SidString` | `SidString` |
+| `nTSecurityDescriptor` | `NTSecurityDescriptor` | `NTSecurityDescriptor` |
+| `msDS-AllowedToActOnBehalfOfOtherIdentity` | `NTSecurityDescriptor` | `NTSecurityDescriptor` |
+| `objectClass` | `ObjectIdentifier` | `ObjectIdentifier` |
+| `supportedControl` | absent (rootDSE) | `ObjectIdentifier` |
+| `supportedCapabilities` | absent (rootDSE) | `ObjectIdentifier` |
+| `supportedExtension` | absent (rootDSE) | `ObjectIdentifier` |
 
-### L'ordre d'ensemencement compte
+Les surcharges concordent toutes avec le schéma de Samba 4.22 ; elles
+gardent leur rôle quand le schéma ne peut être lu, et pour le rootDSE.
 
-`SyntaxRegistry.__init__` (`classes/serialization/syntaxes.py:29-34`) sème
-les buckets dans cet ordre : entiers, grands entiers, binaires, temps
-généralisés, booléens, DN. Le dictionnaire est indexé en minuscules et **le
-dernier semé gagne**. Deux attributs figurent dans deux listes :
-
-- `msds-keyversionnumber` apparaît dans `LARGE_INTEGER_ATTRIBUTES`
-  (`syntax_constants.py:54`) **et** dans `DN_ATTRIBUTES` (`:44`).
-  `DN_ATTRIBUTES` étant semé en dernier, l'attribut sort étiqueté
-  `DSDNString` alors que le schéma AD en fait un entier. Écart non corrigé,
-  sans symptôme observé.
-- `objectClassCategory` figure dans `BOOLEAN_ATTRIBUTES`
-  (`syntax_constants.py:36`) alors que le schéma AD en fait une énumération
-  entière ; il sort donc en `TRUE`/`FALSE`. Cet attribut n'est retourné que
-  par le handler de schéma.
+Jusqu'à la version 1.0.5 incluse, les listes étaient la **seule** source :
+un attribut absent des listes sortait en `UnicodeString`, ce qui valait pour
+la plupart des booléens (`isCriticalSystemObject`,
+`msDS-ExpirePasswordsOnSmartCardOnlyAccounts`, …). Les listes avaient aussi
+leurs propres erreurs, corrigées avec elles : `msds-keyversionnumber`, semé
+à la fois en grand entier et en DN, sortait en `DSDNString` (le schéma en
+fait un `Integer`) ; `objectClassCategory` sortait en `Boolean` (le schéma
+en fait une `Enumeration`) ; `wellKnownObjects` sortait en `DSDNString` (le
+schéma en fait un `DNBinary`).
 
 ### Le codec de valeurs
 
-`ValueCodec.encode_to_xsd` (`classes/serialization/value_codec.py:32-47`)
+`ValueCodec.encode_to_xsd` (`classes/serialization/value_codec.py:29-44`)
 enchaîne :
 
 1. Déballage d'un `ldb.MessageElement` en `bytes` (première valeur) :
   garde-fou contre le `__str__` qui retourne `None` documenté en
   `documentation/06-depannage.md` §4.
 2. Valeur `None` → `(xsd:string, "")`.
-3. Répartition par OID : booléen, temps généralisé, entier/grand
-  entier, binaire, sinon chaîne.
+3. Répartition par nom de syntaxe : `Boolean`, les deux syntaxes de
+  temps, les trois syntaxes entières (`Integer`, `LargeInteger`,
+  `Enumeration`), les quatre syntaxes binaires, sinon chaîne.
 
 | Chemin | Fonction | Sortie |
 |---|---|---|
 | Booléen | `encode_boolean`, `src/serialization/value_special.py:8-11` | `TRUE` ou `FALSE`, jamais `true`/`1` |
-| Temps généralisé | `encode_generalized_time`, `value_special.py:15-17` | chaîne native `YYYYMMDDHHMMSS.0Z` inchangée |
-| Entier | `_encode_integer`, `value_codec.py:50-56` | décimal ASCII ; `0` si les octets ne décodent pas |
-| Binaire | `_encode_binary`, `value_codec.py:59-62` | `base64` du binaire brut |
-| Chaîne | `_encode_string`, `value_codec.py:65-74` | UTF-8 échappé, **repli base64** |
+| Temps | `encode_generalized_time`, `value_special.py:15-17` | chaîne native `YYYYMMDDHHMMSS.0Z` inchangée |
+| Entier | `_encode_integer`, `value_codec.py:47-53` | décimal ASCII ; `0` si les octets ne décodent pas |
+| Binaire | `_encode_binary`, `value_codec.py:56-59` | `base64` du binaire brut |
+| Chaîne | `_encode_string`, `value_codec.py:62-71` | UTF-8 échappé, **repli base64** |
 
 Deux détails ne sont pas anodins. `encode_boolean` (`value_special.py:10`)
 admet les trois jetons `TRUE`, `1` et `YES` en entrée et normalise toujours
-la sortie sur `TRUE`/`FALSE`. `_encode_binary` (`value_codec.py:62`) a un
-repli non évident : une valeur du bucket binaire qui n'est pas de type
+la sortie sur `TRUE`/`FALSE`. `_encode_binary` (`value_codec.py:59`) a un
+repli non évident : une valeur de syntaxe binaire qui n'est pas de type
 `bytes` repart en `xsd:string`, alors que le `LdapSyntax` annoncera
 `OctetString` ou `SidString`, incohérence théorique, jamais observée, LDB
 rendant toujours des `bytes`.
@@ -10048,34 +10060,42 @@ rendant toujours des `bytes`.
 Le repli base64 du chemin chaîne demande à être explicité : il se déclenche
 sur des octets non décodables en UTF-8, ou sur un texte contenant un
 caractère de contrôle interdit par XML 1.0. Le motif `_CTRL`
-(`value_codec.py:21`) couvre `\x00-\x08`, `\x0b`, `\x0c` et `\x0e-\x1f`, il
-préserve donc délibérément tabulation, `LF` et `CR`. Sans ce garde-fou, un
-attribut binaire non déclaré dans `BINARY_ATTRIBUTES` produirait un XML
-invalide, rejeté par le client.
+(`value_codec.py:18`) couvre `\x00-\x08`, `\x0b`, `\x0c` et `\x0e-\x1f`, il
+préserve donc délibérément tabulation, `LF` et `CR`. Sans ce garde-fou, une
+valeur binaire d'un attribut de syntaxe chaîne produirait un XML invalide,
+rejeté par le client.
+
+Une fois rendue, chaque valeur traverse l'encodeur WCF, qui la transporte
+désormais **à l'identique** : `TRUE` reste `TRUE` (voir le chapitre WCF, «
+Choix du record de texte »). Jusqu'à la version 1.0.5, il devenait `true`.
 
 ### Attributs spéciaux et constructés
 
-| Attribut | Traitement | Encodage sur le fil |
+Les attributs constructés ont eux aussi leur objet `attributeSchema` : leur
+syntaxe vient du schéma comme les autres.
+
+| Attribut | Syntaxe (source) | Encodage sur le fil |
 |---|---|---|
-| `objectSid` | bucket binaire + surcharge nom | `SidString` / `base64Binary` du SID brut |
-| `objectGUID` | bucket binaire | `OctetString` / `base64Binary` des 16 octets |
+| `objectSid` | `SidString` (surcharge, schéma) | `base64Binary` du SID brut |
+| `objectGUID` | `OctetString` (schéma) | `base64Binary` des 16 octets |
 | `objectReferenceProperty` | synthétique `ad:`, `UUID(bytes_le=…)` | pas de `LdapSyntax` / `xsd:string` canonique |
-| `nTSecurityDescriptor` | bucket binaire + surcharge | `NTSecurityDescriptor` / `base64Binary` brut, jamais SDDL |
-| `userAccountControl` | `INTEGER_ATTRIBUTES` | `Integer` / `xsd:string` décimal |
-| `pwdLastSet` | `LARGE_INTEGER_ATTRIBUTES` | `LargeInteger` / `xsd:string`, intervalles FILETIME |
-| `accountExpires` | `LARGE_INTEGER_ATTRIBUTES` | idem ; `0` et `9223372036854775807` = jamais |
-| `lastLogonTimestamp` | `LARGE_INTEGER_ATTRIBUTES` | idem |
-| `badPasswordTime`, `lockoutTime` | `LARGE_INTEGER_ATTRIBUTES` | idem |
-| `whenCreated`, `whenChanged` | `GENERALIZED_TIME_ATTRIBUTES` | `GeneralizedTimeString` / `xsd:string` |
-| `canonicalName` | constructé, demandé explicitement à LDB | repli `UnicodeString` / `xsd:string` |
-| `tokenGroups` | constructé + bucket binaire + surcharge | `SidString` / `base64Binary`, multivalué |
-| `primaryGroupToken` | constructé + `INTEGER_ATTRIBUTES` | `Integer` / `xsd:string` |
-| `msDS-User-Account-Control-Computed` | constructé + `INTEGER_ATTRIBUTES` | `Integer` / `xsd:string` |
-| `msDS-UserPasswordExpiryTimeComputed` | constructé + `LARGE_INTEGER_ATTRIBUTES` | `LargeInteger` / `xsd:string` |
-| `msDS-Behavior-Version` | `INTEGER_ATTRIBUTES` | `Integer` / `xsd:string` |
-| `msDS-PortLDAP`, `msDS-PortSSL` | `INTEGER_ATTRIBUTES` + injection RootDSE | `Integer` / `xsd:string` |
-| `msDS-PrincipalName` | constructé, aucun bucket | `UnicodeString` / `xsd:string` |
-| `unicodePwd` | bucket binaire, jamais lu en pratique | écriture seule, voir §mots de passe |
+| `nTSecurityDescriptor` | `NTSecurityDescriptor` (surcharge, schéma) | `base64Binary` brut, jamais SDDL |
+| `userAccountControl` | `Integer` (schéma) | `xsd:string` décimal |
+| `pwdLastSet` | `LargeInteger` (schéma) | `xsd:string`, intervalles FILETIME |
+| `accountExpires` | `LargeInteger` (schéma) | idem ; `0` et `9223372036854775807` = jamais |
+| `lastLogonTimestamp` | `LargeInteger` (schéma) | idem |
+| `badPasswordTime`, `lockoutTime` | `LargeInteger` (schéma) | idem |
+| `whenCreated`, `whenChanged` | `GeneralizedTimeString` (schéma) | `xsd:string` |
+| `isCriticalSystemObject` | `Boolean` (schéma) | `xsd:string`, `TRUE`/`FALSE` |
+| `canonicalName` | `UnicodeString` (schéma), constructé | `xsd:string` |
+| `tokenGroups` | `SidString` (surcharge, schéma), constructé | `base64Binary`, multivalué |
+| `primaryGroupToken` | `Integer` (schéma), constructé | `xsd:string` |
+| `msDS-User-Account-Control-Computed` | `Integer` (schéma), constructé | `xsd:string` |
+| `msDS-UserPasswordExpiryTimeComputed` | `LargeInteger` (schéma), constructé | `xsd:string` |
+| `msDS-Behavior-Version` | `Integer` (schéma) | `xsd:string` |
+| `msDS-PortLDAP`, `msDS-PortSSL` | `Integer` (repli : rootDSE seulement) | `xsd:string` |
+| `msDS-PrincipalName` | `UnicodeString` (schéma), constructé | `xsd:string` |
+| `unicodePwd` | `OctetString` (schéma), jamais lu en pratique | écriture seule, voir §mots de passe |
 
 Les **attributs constructés**
 (`classes/serialization/constructed_attrs.py:3-21`) posent un problème
@@ -10107,32 +10127,42 @@ noms des tableaux `.NET`
 (`ca_elements.py:6,19-26`), chaque item étant un `<sera:string>`. Un tableau
 `null` et un tableau vide sont deux choses distinctes sur le fil.
 
-### La découverte dynamique des syntaxes n'est pas branchée
+### Lecture du schéma, une fois par processus
 
-Deux mécanismes de découverte existent dans l'arbre mais ne participent pas
-au rendu d'un `Get` ou d'un `Pull` :
+`SchemaSyntaxes` (`classes/serialization/schema_syntaxes.py:14-45`) tient le
+nom de syntaxe de chaque attribut du schéma. `ServiceContext` en garde une
+seule instance par processus (`classes/server/service_context.py:23`), et
+chaque handler la passe à son `SyntaxRegistry` avec son propre `SambaDB`
+(`classes/handlers/base.py:26-27`). Le processus étant un fils du
+`ForkingTCPServer`, la lecture a lieu une fois par connexion :
 
-- `SyntaxCache` (`classes/serialization/syntax_cache.py`) lit
-  `(objectClass=attributeSchema)` et enregistre `lDAPDisplayName →
-  attributeSyntax`. Il n'est instancié que par
-  `ServiceContext.syntax_cache_for`
-  (`classes/server/service_context.py:28-35`), fonction **qu'aucun handler
-  n'appelle**. Vérifié par recherche sur l'ensemble du dépôt.
-- `SchemaHandler._register_syntax_for` (`classes/handlers/schema.py:57-63`)
-  enregistre `lDAPDisplayName → attributeID`, c'est-à-dire l'OID **du type
-  d'attribut**, pas celui de sa syntaxe, le contraire de ce que fait
-  `SyntaxCache._register_one` (`syntax_cache.py:48-55`), qui lit bien
-  `attributeSyntax`. Comme chaque handler instancie son propre
-  `SyntaxRegistry` (`classes/handlers/base.py:22`), cet enregistrement reste
-  confiné au `SchemaHandler` et ne contamine pas les réponses `Get`. À
-  l'intérieur du `SchemaHandler` lui-même, en revanche, il fait sortir
-  chaque attribut de schéma étiqueté selon un OID qui n'appartient à aucun
-  bucket connu, donc en `UnicodeString` par défaut.
+- **rien n'est lu** à la construction des handlers ; la première demande de
+  syntaxe déclenche la lecture ;
+- la lecture passe par le `SambaDB` du handler qui demande, ouvert
+  paresseusement dans ce processus et sous l'identité de l'appelant
+  (`CLAUDE.md` §5), `SchemaSyntaxes` ne garde aucune connexion ;
+- une recherche à un niveau, `(objectClass=attributeSchema)` sous le
+  contexte de nommage du schéma, ne demande que `lDAPDisplayName`,
+  `attributeSyntax`, `oMSyntax` et `oMObjectClass`
+  (`src/directory/schema_syntax_reader.py:13-22`) ; un objet incomplet, ou
+  dont la combinaison n'est pas dans la table, est ignoré et son attribut
+  retombe sur le repli ;
+- le résultat est gardé une heure (`DEFAULT_TTL_SECONDS`) ;
+- un échec de lecture est journalisé (`[SCHEMA] attribute syntaxes
+  unreadable, using the fixed lists: …`), garde ce qui avait été lu, et
+  n'est retenté qu'à l'expiration de l'heure.
 
-Conséquence pratique : les syntaxes émises proviennent **exclusivement** des
-tables statiques de `syntax_constants.py`. Un attribut d'extension de schéma
-inconnu de ces tables sortira en `UnicodeString`/`xsd:string`, ou en base64
-par le repli de `_encode_string` si sa valeur n'est pas du texte propre.
+Mesure faite sur le contrôleur du laboratoire, par `ldbsearch` à travers
+LDAP avec Kerberos : la même recherche rend 1 499 objets en 0,73 s, dont
+environ 0,22 s de coût fixe de connexion. En local, à travers `SamDB`, la
+lecture évite le réseau et l'encodage LDAP ; elle **n'a pas été mesurée**.
+
+Le `SchemaHandler` enregistrait autrefois `lDAPDisplayName → attributeID`
+(l'OID du type d'attribut, pas de sa syntaxe) dans le registre de son propre
+handler, si bien que les attributs de schéma qu'il rendait sortaient en
+`UnicodeString`. Cet enregistrement a disparu : le registre connaît le
+schéma. `SyntaxCache` et `ServiceContext.syntax_cache_for`, qu'aucun handler
+n'appelait, ont été remplacés par `SchemaSyntaxes`.
 
 ---
 
@@ -10887,7 +10917,7 @@ prêtes à l'emploi, adossées aux constantes de
 `FragmentDialectNotSupported`, `InvalidEnumerationContext`,
 `InvalidExpirationTime`, `TimedOut`…). **Aucun handler ne les appelle**,
 recherche exhaustive : zéro site d'appel pour `typed_faults.` comme pour
-`TypedFaults.`, alors que `BaseHandler` les expose (`base.py:28`). C'est une
+`TypedFaults.`, alors que `BaseHandler` les expose (`base.py:33`). C'est une
 réserve de conformité inutilisée, et l'essentiel des écarts listés en fin de
 chapitre tient à cette non-levée.
 
@@ -10965,15 +10995,15 @@ Deux chemins secondaires complètent la carte :
   propre : le client reçoit un `EnumerateResponse` ;
 - une action dont le dernier segment vaut `Schema` atteint `SchemaHandler`,
   qui cherche `(|(objectClass=attributeSchema)(objectClass=classSchema))`
-  (`schema.py:48-55`) en `SCOPE_ONELEVEL` sous le contexte de schéma, ou en
+  (`schema.py:51-58`) en `SCOPE_ONELEVEL` sous le contexte de schéma, ou en
   `SCOPE_BASE` si un `objectReferenceProperty` est fourni, et répond un
   `<addata:SchemaResponse>` contenant un `<addata:schemaObject
-  DistinguishedName="…">` par objet (`schema.py:65-76`), sous l'action
+  DistinguishedName="…">` par objet (`schema.py:61-72`), sous l'action
   `http://schemas.microsoft.com/2008/1/ActiveDirectory/SchemaResponse`.
   Cette forme est **propriétaire à ce dépôt** : ni [MS-ADDM] ni le code de
   référence de référence n'en décrivent l'équivalent. Les résultats sont
   mémorisés par `SchemaCache` sous la clé `{schema_dn}::{objectReference}`
-  (`schema.py:24-29`).
+  (`schema.py:27-32`).
 
 ### Synthèse des écarts connus
 
@@ -11303,11 +11333,12 @@ Les codes de records de texte, également vérifiés dans
 
 > `documentation/03-protocole.md:89-90` associe `0x88` à `xsd:int` et `0x8A`
 > à `xsd:long`. Le code dit `0x88 = Int8` et `0x8A = Int16` ; `Int32` est
-> `0x8C`, `Int64` est `0x8E`. La règle réelle est dynamique : `xml2records`
-> choisit la largeur d'après la **valeur**, pas d'après le type XSD déclaré
-> (`src/wcf/xml2records.py:143-153`). La même ligne 94 annonce un
-> `GuidTextRecord` : la classe s'appelle `UuidTextRecord`
-> (`src/wcf/records/text.py:716-717`).
+> `0x8C`, `Int64` est `0x8E`. La règle réelle est dynamique : l'encodeur
+> choisit la largeur d'après la **valeur**, pas d'après le type XSD déclaré,
+> et seulement si l'écriture décimale canonique restitue le texte à
+> l'identique (`integer_record`, `src/nbfx/text_candidates.py:60`). La même
+> ligne 94 annonce un `GuidTextRecord` : la classe s'appelle
+> `UuidTextRecord` (`src/wcf/records/text.py:716-717`).
 
 ### Obtenir le clair quand on ne peut pas décoder le réseau
 
@@ -11599,7 +11630,7 @@ les `xsi:type`, eux, sont exacts** et se déduisent mécaniquement du code :
 La règle qui gouverne la colonne de droite est la contrainte la plus dure du
 protocole telle que ce projet l'a établie : **le fil ne porte que deux
 `xsi:type`**, `xsd:string` et `xsd:base64Binary`
-(`src/serialization/syntax_constants.py:72-87`). Entiers, booléens et dates
+(`src/serialization/syntax_constants.py:34-38`). Entiers, booléens et dates
 voyagent en chaîne ; leur type LDAP réel est porté par `LdapSyntax`, jamais
 par `xsi:type`. Émettre `xsd:integer` provoquait historiquement une
 `KeyNotFoundException` côté client et cassait toutes les cmdlets à la
@@ -12422,7 +12453,7 @@ personnalisées. `invalid_enumeration_context` fait de même avec
 Deux constats s'imposent, tous deux vérifiables par simple recherche.
 
 - **`TypedFaults` n'est appelée par aucun handler.** Elle est exposée sur
-  `BaseHandler.typed_faults` (`classes/handlers/base.py:28`) et jamais
+  `BaseHandler.typed_faults` (`classes/handlers/base.py:33`) et jamais
   déréférencée ailleurs. Toutes les fautes réellement émises passent par
   `FaultBuilder`.
 - **Une seule des seize constantes de noms de
@@ -12551,7 +12582,7 @@ côté Windows, couche à suspecter, vérification, correction.
 | objet remonté sans identité | rendu | présence de `distinguishedName` | l'émettre toujours en IMDA |
 | `KeyNotFoundException` dès `Get-ADRootDSE` | RootDSE | attribut hors table client (`vendorName`) | ajouter à `_ROOTDSE_DROP` |
 | la conversion en énumération en échec sur `LdapSyntax` | syntaxes | valeur émise = OID au lieu du nom | `ldap_syntax_name_for` |
-| valeur rejetée à la désérialisation | `xsi:type` | type autre que string/base64Binary | `XSI_TYPE_BY_OID` |
+| valeur rejetée à la désérialisation | `xsi:type` | type autre que string/base64Binary | `BASE64_SYNTAXES` |
 | `__str__ returned non-string (type NoneType)` | LDB | `str` sur un `MessageElement` | dérouler en `bytes` puis décoder |
 | `empty base DN at …/partition.c` | recherche | `<adlq:BaseObject>` vide | repli sur `naming_context` |
 | énumération silencieusement partielle | pagination | `WARNING` de troncature à 50000 | relever `MAX_RESULTS_PER_CONTEXT` |
@@ -12664,7 +12695,7 @@ Les préfixes entre crochets sont le vrai index de lecture.
 | `[SECURITY]` | `protocol.py:38`, `security_phase.py:29-49` | upgrade + négociation GSSAPI |
 | `[MESSAGES]` | `protocol.py:43`, `message_phase.py:33-76` | numéro et taille de chaque message |
 | `[DISPATCH]` | `dispatcher.py:21-42` | action, MessageID, handler résolu |
-| `[<Handler>]` | `base.py:35-37` | cible traitée (`Root DSE` si absente) |
+| `[<Handler>]` | `base.py:41-43` | cible traitée (`Root DSE` si absente) |
 | `[DB]` | `samba_db.py:27` | ouverture paresseuse de `SamDB` |
 | `[ENUMERATE]` | `enumerate.py:33-56` | base, filtre, scope, attributs, cardinal |
 | `[ENUM]` | `enumeration_registry.py`, `context_eviction.py` | cycle de vie et éviction des contextes |

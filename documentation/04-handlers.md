@@ -278,8 +278,8 @@ In `classes/` and `src/` (organised by phase):
 |---|---|
 | `object_projector.ObjectProjector` | serializes a whole object (`whole_object` = WS-Transfer form / IMDA form b) or the IMDA form a projection (`imda_projection`). Shared by `get.py` and `pull.py` |
 | `xml_renderer.AttributeRenderer` | renders a dict of LDB attributes into `<addata:{name} LdapSyntax="…">` (the `wrap_partial` option wraps each attribute in `<da:PartialAttribute>`) |
-| `value_codec.ValueCodec` | per-syntax **value** encoding: string, integer, long, dateTime, boolean; anything binary (OctetString / SidString / NTSecurityDescriptor) → `xsd:base64Binary` |
-| `syntaxes.SyntaxRegistry` | `syntax_for` (internal OID, drives value encoding) **and** `ldap_syntax_name_for` (`DirectorySyntaxType` enum name for the `LdapSyntax` attribute) |
+| `value_codec.ValueCodec` | per-syntax **value** encoding: `TRUE`/`FALSE` for Boolean, decimal text for Integer / LargeInteger / Enumeration, the directory's text for the two time syntaxes, `xsd:base64Binary` for OctetString / SidString / NTSecurityDescriptor / ReplicaLink, text for the rest |
+| `syntaxes.SyntaxRegistry` | `ldap_syntax_name_for(attr)`: the [MS-ADDM] 2.3.4 syntax name, which is both the `LdapSyntax` attribute and what drives the value encoding. Each handler's registry reads the schema through `ServiceContext.schema_syntaxes` |
 | reading `nTSecurityDescriptor` | comes back as raw `base64Binary`, like the real ADWS; the SDDL codec on the write side is not wired up yet |
 | `filter_parser.LdapFilterParser` | RFC 4515 LDAP parser (used mainly in `enumerate.py` and `search.py`) |
 | `ldap_attr_builder.LdapAttributeBuilder` | builds LDB objects for Create/Modify |
@@ -304,25 +304,59 @@ defined by [MS-ADDM] and confirmed by the observed behaviour of the cmdlets.
 
 ### `LdapSyntax` attribute = enumeration name, never an OID
 
-The `LdapSyntax` attribute carries the **member name** of the directory
-syntax enumeration,
-for example `UnicodeString`, `Integer`, `LargeInteger`, `Boolean`,
-`GeneralizedTimeString`, `ObjectIdentifier`, `DSDNString`, `OctetString`,
-`SidString`, `NTSecurityDescriptor`. Emitting an OID (`2.5.4.3`, …) makes
+The `LdapSyntax` attribute carries the **LDAPSYN name** [MS-ADDM] 2.3.4 gives
+the attribute's syntax: `Boolean`, `Enumeration`, `Integer`, `LargeInteger`,
+`AccessPoint`, `DNString`, `ORName`, `DNBinary`, `DSDNString`,
+`PresentationAddress`, `ReplicaLink`, `CaseString`, `IA5String`,
+`NTSecurityDescriptor`, `NumericString`, `ObjectIdentifier`, `OctetString`,
+`PrintableString`, `SidString`, `TeletexString`, `UnicodeString`,
+`UTCTimeString`, `GeneralizedTimeString`. Emitting an OID (`2.5.4.3`, …) makes
 the conversion to the enumeration fail on the client side: PowerShell **rejects**
 the response.
-→ `SyntaxRegistry.ldap_syntax_name_for(attr)`.
+→ `SyntaxRegistry.ldap_syntax_name_for(attr)`, which answers, in this order:
+
+1. **The overrides** (`NAME_OVERRIDES` in `src/serialization/syntax_constants.py`):
+   `SidString` for `objectSid`, `sIDHistory`, the `tokenGroups*` and
+   `mS-DS-CreatorSID`, `NTSecurityDescriptor` for `nTSecurityDescriptor` and
+   `msDS-AllowedToActOnBehalfOfOtherIdentity`, `ObjectIdentifier` for
+   `objectClass` and the rootDSE `supported*` lists.
+2. **The schema.** [MS-ADTS] 3.1.1.2.2.2 identifies each syntax by the
+   `attributeSyntax`, `oMSyntax` and, for `2.5.5.7` and `2.5.5.14`,
+   `oMObjectClass` of the `attributeSchema` object;
+   `src/serialization/schema_syntax_table.py` holds that table with the
+   [MS-ADDM] name of each row. So every Boolean is `Boolean`, the ones no list
+   ever named included (`isCriticalSystemObject`,
+   `msDS-ExpirePasswordsOnSmartCardOnlyAccounts`, …).
+3. **The fallback lists** (`FALLBACK_SYNTAXES`), for names the schema does not
+   hold: the rootDSE attributes, and every attribute while the schema cannot
+   be read.
+4. `UnicodeString`.
+
+The schema is read once per server process, that is once per connection, by
+`SchemaSyntaxes` (`classes/serialization/schema_syntaxes.py`), held by
+`ServiceContext`: one one-level search of the `attributeSchema` objects under
+the schema naming context (`src/directory/schema_syntax_reader.py`), kept for an
+hour. It holds no connection of its own: it reads through the `SambaDB` of the
+handler that first needs a syntax, which opens lazily in this process (§5 of
+`CLAUDE.md`), as the caller. If the read fails, the server logs
+`[SCHEMA] attribute syntaxes unreadable, using the fixed lists: …` and keeps
+answering from the fallback lists until the hour is up.
+
+In samba-adws 1.0.5 and earlier the syntax came from the fixed lists alone, so
+a Boolean they did not name was sent as `UnicodeString` and its value read as a
+string, and `objectClassCategory` (an Enumeration) was sent as a Boolean. See
+[06-depannage.md](06-depannage.md#15-a-boolean-attribute-reads-as-a-string).
 
 ### The value's `xsi:type` = type of the data carried
 
-The `xsi:type` reflects the **type of the data** being carried, independently of the
-LDAP syntax: a string → `xsd:string`, a global identifier →
-`xsd:string` (canonical form), a byte sequence → `xsd:base64Binary`. Now
-ADWS treats as binary every attribute whose syntax is **OctetString, SidString,
-ReplicaLink or NTSecurityDescriptor**: `objectSid`, `objectGUID`,
-`nTSecurityDescriptor`, `tokenGroups`, and so on therefore come out as `base64Binary`
-holding **raw** binary (never an SDDL string or a textual GUID).
-→ `ValueCodec._encode_binary`.
+[MS-ADDM] 2.3.4 gives the XML syntax of each LDAP syntax: `xsd:base64Binary`
+for **OctetString, SidString, ReplicaLink and NTSecurityDescriptor**,
+`xsd:string` for every other one. `objectSid`, `objectGUID`,
+`nTSecurityDescriptor`, `tokenGroups`, `repsFrom`, and so on therefore come out
+as `base64Binary` holding **raw** binary (never an SDDL string or a textual
+GUID). → `ValueCodec._encode_binary`. A value of a string syntax that is not
+UTF-8, or holds a control character XML cannot carry, is sent as
+`base64Binary` all the same (`ValueCodec._encode_string`).
 
 > `objectReferenceProperty` is the EPR (a global identifier) → `xsd:string` in
 > canonical form. Not to be confused with the `objectGUID` attribute (base64).
@@ -361,4 +395,6 @@ form (and not `PartialAttribute` elements). The Pull envelope must declare
 operational attributes have their own syntaxes (`namingContexts` and the like =
 `DSDNString`, `supportedControl` = `ObjectIdentifier`, `currentTime` =
 `GeneralizedTimeString`, `highestCommittedUSN` = `LargeInteger`,
-`isSynchronized` = `Boolean`, …), listed in `syntax_constants.py`.
+`isSynchronized` = `Boolean`, …). [MS-ADDM] 2.3.4 leaves the rootDSE syntaxes
+to the implementation, and the schema does not hold them: they come from the
+fallback lists in `syntax_constants.py`.
