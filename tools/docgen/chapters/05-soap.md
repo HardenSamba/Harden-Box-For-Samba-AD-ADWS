@@ -788,7 +788,7 @@ extraite d'un fichier.
 | `WST/Create` | `New-ADUser`, `New-ADGroup`, `New-ADComputer`, `New-ADObject` |
 | `WSEN/Enumerate` | `Get-AD* -Filter`, `Get-AD* -LDAPFilter`, `Search-ADAccount` |
 | `WSEN/Pull` | suite d'un `Enumerate` (implicite, même cmdlet) |
-| `WSEN/Release` | fin d'un pipeline d'énumération (implicite) |
+| `WSEN/Release` | énumération abandonnée avant `EndOfSequence` (implicite) |
 | `WSEN/Renew` | prolongation de contexte (implicite, énumérations longues) |
 | `WSEN/GetStatus` | interrogation d'état de contexte (implicite) |
 | `WSEV/*` | souscription d'événements ; non déclenchée par les cmdlets AD usuelles |
@@ -1751,7 +1751,9 @@ entier** (`whole_object`, appelé en `pull.py:56`), jamais des
 `PartialAttribute` ; et la continuation est **exclusive** — soit
 `<wsen:EndOfSequence/>`, soit un nouveau `<wsen:EnumerationContext>`, jamais
 les deux (`pull.py:85-91`). Si le lot est vide, l'élément est auto-fermé
-`<wsen:Items/>` (`pull.py:83-84`).
+`<wsen:Items/>` (`pull.py:83-84`). Le `Pull` qui renvoie `EndOfSequence`
+libère aussi le contexte (`pull.py:56-57`) : WS-Enumeration § 3.2 le rend
+invalide dès ce moment et demande au client de ne pas envoyer `Release`.
 
 L'ordre des enfants de `<addata:user>` est fixé par `whole_object`
 (`object_projector.py:20-28`) : `objectReferenceProperty` (`:24`, omis si
@@ -1764,7 +1766,8 @@ Quelques valeurs par défaut, et leur contrepartie dans la référence :
 |---|---|---|---|
 | `MaxElements` absent | 100 | `pull.py:20` | 1 |
 | durée de vie du contexte | 3600 s | `enumerate.py:67`, `:81` | non lu ici |
-| résultats maximum par contexte | 50000 | `enumeration_registry.py:12` | non lu ici |
+| résultats maximum par contexte | 50000 | `enumeration_registry.py:16` | non lu ici |
+| contextes ouverts | 256 par processus, éviction | `enumeration_registry.py:15` | 5 par session, 100 au total, refus |
 | `Scope` absent | `Subtree` | `enumerate.py:25` | non lu ici |
 | filtre absent | `(objectClass=*)` | `enumerate.py:24` | non lu ici |
 

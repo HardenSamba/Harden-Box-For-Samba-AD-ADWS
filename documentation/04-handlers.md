@@ -92,10 +92,14 @@ the rule.
 
 `Pull` answers a request that carries no `wsen:EnumerationContext`, or one the
 registry no longer holds, with the same `Invalid or expired enumeration context`
-fault that `Renew` and `GetStatus` already return.
+fault that `Renew` and `GetStatus` already return. That includes a context whose
+sequence has ended: the `Pull` that answered with `wsen:EndOfSequence` released it,
+as WS-Enumeration § 3.2 makes it invalid from then on (see
+[03-protocole.md](03-protocole.md#lifetime-of-an-enumeration-context)).
 
 `Release` faults only on the missing identifier. A context the registry does not
-hold — released already, or expired and dropped by `get_context` — is answered
+hold — released already, ended by the `Pull` that returned `EndOfSequence`, evicted,
+or expired and dropped by the registry — is answered
 with an ordinary `ReleaseResponse`, because releasing it is what the client asked
 for and it is already done; `release_context`
 ([`enumeration_registry.py`](../classes/enumeration/enumeration_registry.py))

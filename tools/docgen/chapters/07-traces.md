@@ -698,8 +698,8 @@ Trois actions WS-Enumeration, sur la même connexion TCP.
 | 22 S | rendu | — | `whole_object` par item | `classes/handlers/pull.py:49-56` |
 | 23 S→C | NMF | `0x06` | `PullResponse`, 1169 o | `classes/handlers/pull.py:75` |
 | 24 C→S | NMF | `0x06` | `Pull` n°2..n | `classes/handlers/pull.py:15` |
-| 25 S→C | NMF | `0x06` | `PullResponse` … `EndOfSequence` | `classes/handlers/pull.py:85-91` |
-| 26 C→S | NMF | `0x06` | `Release` | `classes/handlers/release.py:16` |
+| 25 S→C | NMF | `0x06` | `PullResponse` … `EndOfSequence`, contexte libéré | `classes/handlers/pull.py:56-57` |
+| 26 C→S | NMF | `0x06` | `Release`, si le client s'arrête avant la fin | `classes/handlers/release.py:16` |
 | 27 S→C | NMF | `0x06` | `ReleaseResponse`, corps vide | `classes/handlers/release.py:42` |
 | 28 C→S | NMF | `0x07` | EndRecord | `classes/server/message_phase.py:59` |
 
@@ -899,7 +899,10 @@ Réponse intermédiaire, quand il reste des objets :
 
 Réponse finale, quand le lot épuise la liste : `<wsen:EnumerationContext>` est
 remplacé par `<wsen:EndOfSequence/>`
-(`classes/handlers/pull.py:85-91`). Si le lot est vide, `<wsen:Items/>` est
+(`classes/handlers/pull.py:85-91`), et le contexte est libéré dans la foulée
+(`:56-57`) : un `Pull` qui le nomme ensuite reçoit
+`Invalid or expired enumeration context`, un `Release` un `ReleaseResponse`
+normal (WS-Enumeration § 3.2). Si le lot est vide, `<wsen:Items/>` est
 auto-fermé (`:83-84`).
 
 Points structurels à retenir :
@@ -945,9 +948,16 @@ même connexion**. Trois propriétés en découlent, toutes vérifiables.
  PowerShell envoie toujours `MaxElements`, la divergence reste théorique.
 
 Le cache lui-même est plafonné à `MAX_CONTEXTS = 256`
-(`classes/enumeration/enumeration_registry.py:11`) avec éviction du plus ancien et
-un `WARNING` (`:26-29`). Une lecture de contexte expiré le supprime et renvoie
-`None` (`:43-49`). `Renew` réarme l'expiration à une heure
+(`classes/enumeration/enumeration_registry.py:15`). Avant chaque création, les
+contextes expirés sont retirés, puis, à la limite, le contexte vivant le moins
+récemment utilisé, avec un `WARNING`
+(`classes/enumeration/context_eviction.py:11-26`). Une lecture de contexte
+expiré le supprime et renvoie `None`, une lecture d'un contexte vivant le
+place en dernier dans l'ordre d'usage, au rang du plus récent
+(`enumeration_registry.py:49-57`). Jusqu'à
+samba-adws 1.0.4, un contexte lu jusqu'à `EndOfSequence` restait dans le cache
+et l'éviction prenait le plus ancien : un pipeline qui résout chaque objet par
+son propre `Enumerate` évinçait la recherche externe après 256 objets. `Renew` réarme l'expiration à une heure
 (`classes/handlers/renew.py:19-21`), `GetStatus` la restitue sans la modifier
 (`classes/handlers/get_status.py:24-29`).
 
@@ -977,8 +987,9 @@ un `WARNING` (`:26-29`). Une lecture de contexte expiré le supprime et renvoie
 
 `ReleaseHandler` supprime l'entrée du cache et journalise
 `[RELEASE] Context deleted successfully` (`classes/handlers/release.py:27-30`).
-Un `Release` sur un contexte inconnu n'est **pas** une erreur :
-`release_context` renvoie `False` sans lever (`:51-56` du cache), et la réponse
+Un `Release` sur un contexte inconnu, ou déjà terminé par `EndOfSequence`, n'est
+**pas** une erreur : `release_context` renvoie `False` sans lever (`:60-65` du
+cache), et la réponse
 est un `ReleaseResponse` normal. Un client qui abandonne sans `Release` ne fuit
 rien de durable : le process enfant meurt avec la connexion.
 
@@ -1513,6 +1524,7 @@ Windows, couche à suspecter, vérification, correction.
 | `empty base DN at …/partition.c` | recherche | `<adlq:BaseObject>` vide | repli sur `naming_context` |
 | énumération silencieusement partielle | pagination | `WARNING` de troncature à 50000 | relever `MAX_RESULTS_PER_CONTEXT` |
 | `Invalid or expired enumeration context` | forking | Pull arrivé sur une autre connexion, ou après plus de 300 s sans requête (10 s jusqu'en 1.0.3) | conserver la connexion, ou persister le cache ; serveur 1.0.3 ou antérieur : passer en 1.0.4 |
+| `Invalid or expired enumeration context` vers le 257ᵉ objet d'un pipeline | registre | `Cache full, evicting` dans le journal, serveur 1.0.4 ou antérieur | passer à une version corrigée, ou lire toute la recherche avant le pipeline (entre parenthèses ou dans une variable) |
 | scope ignoré, recherche trop large | scope | valeur `<adlq:Scope>` hors `Base`/`OneLevel`/`Subtree` | comparer insensiblement à la casse |
 | `Insufficient access rights` | AD | reproduire en LDAP direct (`ldbedit`) | droit AD manquant, pas un bug ADWS |
 | `Failed to obtain remote address` | Samba | changement self-service de mot de passe | serveur 1.0.2 ou antérieur : passer en 1.0.3, ou utiliser `-Reset` |
@@ -1621,7 +1633,7 @@ Les préfixes entre crochets sont le vrai index de lecture.
 | `[<Handler>]` | `base.py:35-37` | cible traitée (`Root DSE` si absente) |
 | `[DB]` | `samba_db.py:27` | ouverture paresseuse de `SamDB` |
 | `[ENUMERATE]` | `enumerate.py:33-56` | base, filtre, scope, attributs, cardinal |
-| `[ENUM]` | `enumeration_registry.py:28-54` | cycle de vie des contextes |
+| `[ENUM]` | `enumeration_registry.py`, `context_eviction.py` | cycle de vie et éviction des contextes |
 | `[PULL]` / `[RELEASE]` | `pull.py:35`, `release.py:25` | lot rendu, contexte libéré |
 | `[CREATE]` / `[MODIFY]` / `[DELETE]` | handlers CRUD | succès et échecs d'écriture |
 
