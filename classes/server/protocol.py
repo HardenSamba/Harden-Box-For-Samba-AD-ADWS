@@ -178,12 +178,6 @@ class ProtocolHandler:
                         f"[MESSAGES] Response payload size: {len(payload)} bytes (sent to client)\n"
                     )
 
-                    # Reduce timeout after sending response - client should respond quickly
-                    try:
-                        self.stream._socket.settimeout(2)
-                    except Exception:
-                        pass
-
                     self.request_index += 1
 
                 elif code == 0x07:  # EndRecord

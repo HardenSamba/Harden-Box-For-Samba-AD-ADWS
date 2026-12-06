@@ -378,9 +378,9 @@ Valeurs relevées : requête `Get` RootDSE 486 octets, réponse 6833 octets
 
 | Étape | Couche | Record NMF | Contenu | Code |
 |---|---|---|---|---|
-| 1 C→S | TCP | — | connexion sur 9389 | `classes/server/server.py:25` |
-| 2 S | serveur | — | fork du process enfant | `classes/server/server.py:25` |
-| 3 S | serveur | — | `settimeout(10)`, `HANDSHAKE_TIMEOUT` | `classes/server/connection.py:33` |
+| 1 C→S | TCP | — | connexion sur 9389 | `classes/server/server.py:21` |
+| 2 S | serveur | — | fork du process enfant | `classes/server/server.py:21` |
+| 3 S | serveur | — | `DeadlineSocket` : 10 s par lecture, 30 s en tout | `classes/server/connection.py:63` |
 | 4 C→S | NMF | `0x00` | Version 1.0 | `classes/server/protocol.py:45` |
 | 5 C→S | NMF | `0x01` | Mode duplex | `classes/server/protocol.py:47` |
 | 6 C→S | NMF | `0x02` | Via `.../Windows/Resource` | `classes/server/protocol.py:49` |
@@ -389,7 +389,7 @@ Valeurs relevées : requête `Get` RootDSE 486 octets, réponse 6833 octets
 | 9 S→C | NMF | `0x0A` | UpgradeResponse | `classes/server/protocol.py:107` |
 | 10 C→S | NNS | `0x16` | token SPNEGO/AP-REQ | `src/nettcp/stream/negotiate.py:64` |
 | 11 S→C | NNS | `0x16`/`0x14` | tokens serveur, puis Done | `src/nettcp/stream/gssapi.py:123` |
-| 11 bis S | serveur | — | `settimeout(300)`, `ServerConfig.timeout` | `classes/server/connection.py:69` |
+| 11 bis S | serveur | — | échéance levée, `settimeout(300)`, `ServerConfig.timeout` | `classes/server/connection.py:76` |
 | 12 C→S | NMF | `0x0C` | PreambleEnd (scellé) | `classes/server/protocol.py:152` |
 | 13 S→C | NMF | `0x0B` | PreambleAck | `classes/server/protocol.py:156` |
 | 14 C→S | NMF | `0x06` | Get RootDSE, 486 o | `classes/server/protocol.py:159` |
@@ -398,32 +398,38 @@ Valeurs relevées : requête `Get` RootDSE 486 octets, réponse 6833 octets
 | 17 S | routage | — | action → `GetHandler` | `classes/handlers/handler_registry.py:15` |
 | 18 S | LDB | — | `search(base="", SCOPE_BASE)` | `classes/handlers/get.py:122` |
 | 19 S→C | NMF | `0x06` | GetResponse RootDSE, 6833 o | `classes/server/protocol.py:172` |
-| 20 S | serveur | — | `settimeout(2)` tenté, sans effet | `classes/server/protocol.py:181-185` |
+| 20 S | serveur | — | attente du message suivant, au plus `ServerConfig.timeout` | `classes/server/deadline_socket.py:24-25` |
 | 21 C→S | NMF | `0x06` | Get sur le DN cible | `classes/server/protocol.py:159` |
 | 22 S | LDB | — | `search(base=dn, SCOPE_BASE)` | `classes/handlers/get.py:228` |
 | 23 S | rendu | — | `whole_object` ou projection IMDA | `classes/handlers/get.py:273-277` |
 | 24 S→C | NMF | `0x06` | GetResponse objet | `classes/server/protocol.py:172` |
-| 25 C→S | NMF | `0x07` | EndRecord | `classes/server/protocol.py:189` |
+| 25 C→S | NMF | `0x07` | EndRecord | `classes/server/protocol.py:183` |
 
-L'étape 20 est une singularité de cette implémentation : après chaque réponse,
-le code tente d'abaisser le délai d'attente de la socket à **2 secondes**
-(`classes/server/protocol.py:181-185`), mais `self.stream` est alors un
-`GENSECStream`, qui n'a pas d'attribut `_socket` : l'`AttributeError` est avalée
-et le délai reste inchangé. Les délais effectifs sont les deux posés par
-`classes/server/connection.py` : 10 secondes tant que le client n'est pas
-authentifié (`HANDSHAKE_TIMEOUT`, `:19`, étape 3), puis `ServerConfig.timeout`,
-300 secondes, dès que la session existe (`:69`, `classes/server/config.py:20`,
-étape 11 bis) — le silence toléré entre deux cmdlets. `SocketStream.read` lit
-par `self._socket.recv` (`src/nettcp/stream/socket.py:25` et `:28`) sans
-changer le mode de la socket : le délai s'applique à chaque lecture. Passé ce
-délai sans nouveau message, le serveur émet un `EndRecord` et ferme
+À l'étape 20, le serveur attend le message suivant aussi longtemps que le
+permet le délai d'inactivité. Jusqu'à la version 1.0.4, le code tentait à cet
+endroit d'abaisser le délai d'attente de la socket à **2 secondes**, mais
+`self.stream` est alors un `GENSECStream`, qui n'a pas d'attribut `_socket` :
+l'`AttributeError` était avalée et le délai restait inchangé ; l'appel a été
+retiré. Les délais effectifs sont ceux que règle le `DeadlineSocket` posé par
+`classes/server/connection.py` : tant que le client n'est pas authentifié,
+10 secondes par lecture (`HANDSHAKE_TIMEOUT`, `:20`) et 30 secondes en tout
+depuis la connexion (`HANDSHAKE_DEADLINE`, `:26`, étape 3) ; puis
+`ServerConfig.timeout`, 300 secondes par défaut (`ADWS_IDLE_TIMEOUT`), dès que
+la session existe (`:76`, `classes/server/server_config.py:34`, étape 11 bis) —
+le silence toléré entre deux cmdlets. `SocketStream.read` lit par
+`self._socket.recv` (`src/nettcp/stream/socket.py:25` et `:28`), donc par le
+`DeadlineSocket`, qui pose le délai avant chaque lecture
+(`classes/server/deadline_socket.py:23-35`). Passé ce délai sans nouveau
+message, le serveur émet un `EndRecord` et ferme
 (`classes/server/protocol.py:132-142`, envoi en `:138`) — comportement visible
 dans `adws.log` à 10:03:43,233 ; le process fils sort, et avec lui ses
 contextes d'énumération. WCF sépare de même les deux délais :
-`channelInitializationTimeout` (30 secondes) borne le handshake (ici, seules
-les lectures sont bornées, une à une), le
-`receiveTimeout` de `NetTcpBinding` (10 minutes par défaut) l'inactivité d'une
-session. Jusqu'à samba-adws 1.0.3, les 10 secondes valaient pour toute la
+`channelInitializationTimeout` (30 secondes par défaut) borne le temps qu'a une
+connexion pour s'authentifier, le `receiveTimeout` de `NetTcpBinding`
+(10 minutes par défaut) l'inactivité d'une session. Jusqu'à samba-adws 1.0.4,
+le handshake n'avait pas d'échéance globale : un pair qui envoyait un octet
+toutes les quelques secondes gardait son processus indéfiniment. Jusqu'à
+samba-adws 1.0.3, les 10 secondes valaient pour toute la
 connexion : un client PowerShell resté muet plus de 10 secondes entre deux
 cmdlets voyait sa requête suivante refusée (`Broken pipe` côté client, ou
 session close), et une recherche lue lentement perdait son contexte
@@ -688,7 +694,7 @@ Trois actions WS-Enumeration, sur la même connexion TCP.
 | 25 S→C | NMF | `0x06` | `PullResponse` … `EndOfSequence` | `classes/handlers/pull.py:85-91` |
 | 26 C→S | NMF | `0x06` | `Release` | `classes/handlers/release.py:16` |
 | 27 S→C | NMF | `0x06` | `ReleaseResponse`, corps vide | `classes/handlers/release.py:42` |
-| 28 C→S | NMF | `0x07` | EndRecord | `classes/server/protocol.py:189` |
+| 28 C→S | NMF | `0x07` | EndRecord | `classes/server/protocol.py:183` |
 
 Les tailles 1338 / 317 / 555 / 1169 octets sont relevées dans `adws.log`
 (session du 3 juin 2026, 09:46:12), pour une recherche filtrée sur
@@ -914,14 +920,14 @@ même connexion**. Trois propriétés en découlent, toutes vérifiables.
  `Pull` doublé, saute silencieusement des objets.
 - **Le contexte est local au process.** `get_enumeration_registry` est un singleton
  de module (`src/enumeration/enumeration.py:6-13`) et le serveur est un
- `ForkingTCPServer` (`classes/server/server.py:25`). Chaque connexion étant un
+ `ForkingTCPServer` (`classes/server/server.py:21`). Chaque connexion étant un
  process distinct, un `Pull` arrivant sur une **autre** connexion ne trouve pas
  le contexte et reçoit `Invalid or expired enumeration context`
  (`classes/handlers/pull.py:28-31`). Le fonctionnement repose entièrement sur
  le fait que le client réutilise la même connexion TCP pour tout le cycle
  Enumerate/Pull/Release, et sur le fait que cette connexion reste ouverte : une
- session muette plus de 300 secondes (`ServerConfig.timeout`, posé en
- `classes/server/connection.py:69`) est close par le serveur, et le process
+ session muette plus de 300 secondes (`ServerConfig.timeout`, `ADWS_IDLE_TIMEOUT`,
+ posé en `classes/server/connection.py:76`) est close par le serveur, et le process
  fils sort avec ses contextes, quel que soit leur TTL d'une heure. Jusqu'à
  samba-adws 1.0.3, ce délai était de 10 secondes : une recherche lue lentement
  perdait son contexte.
@@ -995,7 +1001,7 @@ Set-ADAccountPassword adwsTest-User -Reset -NewPassword $resetPw `
 | 23 C→S | NMF | `0x06` | `SetPassword` (custom action) | `src/handlers/handler_routing.py:61` |
 | 24 S | LDB | — | `unicodePwd` en UTF-16LE guillemeté | `classes/handlers/set_password.py:39-43` |
 | 25 S→C | NMF | `0x06` | `SetPasswordResponse` vide | `classes/handlers/set_password.py:23-24` |
-| 26 C→S | NMF | `0x07` | EndRecord | `classes/server/protocol.py:189` |
+| 26 C→S | NMF | `0x07` | EndRecord | `classes/server/protocol.py:183` |
 
 Ce séquencement est attesté dans `adws.log`, réparti sur deux sessions dont
 voici les tailles réelles.
@@ -1474,7 +1480,7 @@ Windows, couche à suspecter, vérification, correction.
 | `STATUS_NO_SUCH_USER` (`0xC0000064`) côté serveur | Kerberos | `samba-tool spn list "$(hostname -s)$"` | `samba-tool spn add`, puis `klist purge` |
 | même erreur, SPN correct | horloge | `timedatectl` vs `w32tm /query /status` | resynchroniser (dérive > 5 min = échec) |
 | connexion fermée sans aucune trace serveur | réseau | `ss -tlnp` sur 9389, pare-feu | ouvrir 9389/tcp |
-| cmdlet en échec après une pause : `Broken pipe`, ou session close | délai d'inactivité | `[MESSAGES] ▶ Sending EndRecord to client` sans requête dans les 300 s précédentes | serveur 1.0.3 ou antérieur (10 s) : passer en 1.0.4 ; sinon relever `ServerConfig.timeout` (`classes/server/config.py:20`, sans variable d'environnement) |
+| cmdlet en échec après une pause : `Broken pipe`, ou session close | délai d'inactivité | `[MESSAGES] ▶ Sending EndRecord to client` sans requête dans les 300 s précédentes | serveur 1.0.3 ou antérieur (10 s) : passer en 1.0.4 ; sinon relever `ADWS_IDLE_TIMEOUT` dans `/etc/hardensamba/samba-adws/samba-adws.conf` (versions postérieures à la 1.0.4) |
 | gros objet tronqué / token non désencapsulé | cadrage | `_PLAINTEXT_CHUNK` vs `0xFC30` | ne pas relever `_PLAINTEXT_CHUNK` |
 
 ## Encodage NMF / WCF
@@ -1548,15 +1554,15 @@ supporté est `-Server`.
 
 ## Configuration effective
 
-Tout part de `Config` (`classes/server/config.py:36-83`). Le journal est piloté
+Tout part de `Config` (`classes/server/config.py:14-51`). Le journal est piloté
 par trois variables d'environnement, lues à la construction :
 
 | Variable | Défaut | Effet | Ligne |
 |---|---|---|---|
-| `ADWS_LOG_FILE` | `adws.log` | chemin du fichier | `config.py:45` |
-| `ADWS_LOG_LEVEL` | `INFO` | niveau du logger `adws` | `config.py:46-47` |
-| `ADWS_HOST` | `0.0.0.0` | interface d'écoute | `config.py:41` |
-| `ADWS_PORT` | `9389` | port d'écoute | `config.py:42` |
+| `ADWS_LOG_FILE` | `adws.log` | chemin du fichier | `config.py:22` |
+| `ADWS_LOG_LEVEL` | `INFO` | niveau du logger `adws` | `config.py:23-24` |
+| `ADWS_HOST` | `0.0.0.0` | interface d'écoute | `server_config.py:42` |
+| `ADWS_PORT` | `9389` | port d'écoute | `server_config.py:43` |
 
 Le service systemd les fixe via `/etc/default/samba-adws`
 (`tools/installation/install.sh:81-87`) : `ADWS_LOG_FILE=/var/log/samba-adws/adws.log`
@@ -1565,7 +1571,7 @@ d'installation, en `root`, avec `Restart=on-failure`
 (`tools/installation/samba-adws.service`). Lancé à la main par
 `python3 -m src.main`, le fichier `adws.log` est créé dans le répertoire courant.
 
-`setup_logging` (`classes/server/config.py:50-77`) installe **deux** handlers sur
+`setup_logging` (`classes/server/config.py:28-45`) installe **deux** handlers sur
 le logger nommé `adws` :
 
 | Handler | Niveau | Destination | Rotation |
@@ -1574,16 +1580,16 @@ le logger nommé `adws` :
 | `RotatingFileHandler` | `DEBUG` | `ADWS_LOG_FILE` | 10 Mo × 5 |
 
 Attention au piège classique : le niveau du **logger** (`setLevel(self.logging.level)`,
-`config.py:56`) prime sur celui des handlers. Le handler fichier est configuré en
-`DEBUG` (`config.py:71`) mais ne verra jamais de `DEBUG` tant que
+`config.py:32`) prime sur celui des handlers. Le handler fichier est configuré en
+`DEBUG` (`config.py:41`) mais ne verra jamais de `DEBUG` tant que
 `ADWS_LOG_LEVEL` reste à `INFO`. Passer en verbeux se fait donc **uniquement**
 par la variable d'environnement, pas en touchant les handlers.
 
 Format : `%(asctime)s - %(name)s - %(levelname)s - %(message)s`
-(`classes/server/config.py:34`). Les modules obtiennent un logger enfant par
-`config.get_logger(name)` (`:79-83`) ; en pratique tout le service utilise
+(`classes/server/log_config.py:15`). Les modules obtiennent un logger enfant par
+`config.get_logger(name)` (`classes/server/config.py:48-51`) ; en pratique tout le service utilise
 `adws.server`, créé une fois dans `ADWSServer.__init__`
-(`classes/server/server.py:17`) et transmis au dispatcher puis aux handlers.
+(`classes/server/server.py:19`) et transmis au dispatcher puis aux handlers.
 
 ## Anatomie d'une session dans le journal
 
@@ -1591,11 +1597,11 @@ Les préfixes entre crochets sont le vrai index de lecture.
 
 | Préfixe | Émetteur | Signification |
 |---|---|---|
-| `[LDB]` | `server.py:34-57` | vérification des backends au démarrage |
-| `[CONNECTION]` | `connection.py:29-79` | ouverture/fermeture, IP:port du client |
+| `[LDB]` | `server.py:32-49` | vérification des backends au démarrage |
+| `[CONNECTION]` | `connection.py:36-86` | ouverture/fermeture, IP:port du client |
 | `[PREAMBLE]` | `protocol.py:37-67` | un record reçu par ligne |
 | `[SECURITY]` | `protocol.py:77-121` | upgrade + négociation GSSAPI |
-| `[MESSAGES]` | `protocol.py:126-196` | numéro et taille de chaque message |
+| `[MESSAGES]` | `protocol.py:126-190` | numéro et taille de chaque message |
 | `[DISPATCH]` | `dispatcher.py:21-42` | action, MessageID, handler résolu |
 | `[<Handler>]` | `base.py:35-37` | cible traitée (`Root DSE` si absente) |
 | `[DB]` | `samba_db.py:27` | ouverture paresseuse de `SamDB` |
@@ -1669,7 +1675,7 @@ sudo journalctl -u samba-adws -f
 ```
 
 En `DEBUG`, on gagne les lignes `[SEND] <RecordName> (N bytes)`
-(`classes/server/protocol.py:208`), les `[MESSAGES]` de `Connection timeout`
+(`classes/server/protocol.py:202`), les `[MESSAGES]` de `Connection timeout`
 (`:134`), la trace du `PreambleEndRecord` reçu (`:153-155`) et les
 `Failed to search DN …` de la boucle de résolution du Get
 (`classes/handlers/get.py:240`).
@@ -1683,13 +1689,13 @@ après l'appel à `config.setup_logging` (`src/main.py:11`).
 Trois manques documentés, tous confirmés dans le code :
 
 - **Pas d'identifiant de process.** Le format
- (`classes/server/config.py:34`) ne contient ni `%(process)d` ni identifiant de
+ (`classes/server/log_config.py:15`) ne contient ni `%(process)d` ni identifiant de
  connexion. Comme le serveur est un `ForkingTCPServer`, les lignes de
  connexions concurrentes s'entrelacent dans le même fichier sans moyen de les
  démêler. Sur un DC réel où plusieurs sessions PowerShell restent connectées en
  même temps, c'est la gêne principale. Ajouter `%(process)d` au format est un correctif d'une ligne.
 - **Pas de rotation côté journald.** Le `RotatingFileHandler` gère 10 Mo × 5
- (`classes/server/config.py:31-33`), mais la sortie console est dupliquée
+ (`classes/server/log_config.py:12-14`), mais la sortie console est dupliquée
  intégralement dans le journal systemd, sans plafond propre.
 - **Le corps applicatif n'est jamais journalisé.** Ni la requête XML ni la
  réponse ne sont écrites, à aucun niveau. C'est défendable — les

@@ -661,7 +661,7 @@ suivi de `PreambleEndRecord` sans `UpgradeRequestRecord` verrait
 lirait alors le record suivant, constaterait qu'il ne vaut pas `0x09` et
 renverrait `False` (`classes/server/protocol.py:90-92`).
 `ConnectionHandler.handle` interrompt le traitement
-(`classes/server/connection.py:63-65`) et la connexion est fermée. L'acquittement
+(`classes/server/connection.py:70-72`) et la connexion est fermée. L'acquittement
 de préambule est donc bien émis en clair dans ce cas dégénéré, mais **aucun
 message applicatif ne peut suivre** : la phase 3 n'est jamais atteinte.
 
@@ -691,7 +691,7 @@ le dictionnaire in-band, parse les records NBFX et rend du XML texte.
 Côté émission, le serveur construit le record dans la boucle de messages
 (`classes/server/protocol.py:172-176`) à partir des octets rendus par le
 dispatcher, puis l'écrit via `send_record`
-(`classes/server/protocol.py:204-209`).
+(`classes/server/protocol.py:198-203`).
 
 ## Hexdump annoté d'un SizedEnvelopeRecord
 
@@ -811,12 +811,12 @@ Les réglages par défaut du service Windows sont les suivants :
 | Paramètre | Valeur Microsoft | Équivalent ici |
 |---|---|---|
 | `maxReceivedMessageSize` | 1 048 576 (1 Mio) | aucun |
-| `receiveTimeout` | `00:10:00` | 300 s d'inactivité une fois authentifié (`ServerConfig.timeout`) |
-| `channelInitializationTimeout` | `00:00:30` (défaut WCF) | 10 s par lecture avant authentification (`HANDSHAKE_TIMEOUT`) |
+| `receiveTimeout` | `00:10:00` | 300 s d'inactivité une fois authentifié (`ADWS_IDLE_TIMEOUT`) |
+| `channelInitializationTimeout` | `00:00:30` (défaut WCF) | 30 s en tout avant authentification (`HANDSHAKE_DEADLINE`), 10 s par lecture (`HANDSHAKE_TIMEOUT`) |
 | `maxArrayLength` | 16 384 | aucun |
 | `maxStringContentLength` | 32 768 | aucun |
 | `maxDepth` | 10 | aucun |
-| `MaxConcurrentSessions` | 500 | aucun (voir ci-dessous) |
+| `MaxConcurrentSessions` | 500 | 40 connexions (`ADWS_MAX_CONNECTIONS`, voir ci-dessous) |
 | `MaxConcurrentCalls` | 32 | aucun |
 | `OperationTimeout` | `00:02:00` | aucun |
 | `MaxPullTimeout` | `00:02:00` | aucun |
@@ -832,16 +832,17 @@ Le serveur souverain **n'applique aucun quota de taille de message**. Un
 mémoire du processus fils. C'est, avec le varint non borné, le deuxième point
 de durcissement identifié pour la phase 5.
 
-Le parallélisme mérite la même prudence. La valeur `max_connections = 128` de
-`classes/server/config.py:19` est déclarée mais **jamais lue** : le constructeur
-de `socketserver.ForkingTCPServer` (`classes/server/server.py:25-29`) ne reçoit
-que l'adresse, la classe de handler et `bind_and_activate=False`. Le seul
-plafond effectif est donc `ForkingMixIn.max_children`, dont la valeur par défaut
-dans la bibliothèque standard Python est 40 et que ce projet ne surcharge pas.
-Une session authentifiée restée silencieuse conserve son processus fils
-(environ 35 Mo mesurés sur le contrôleur de laboratoire) et l'une de ces
-40 places jusqu'à l'expiration de son délai d'inactivité de 300 secondes (voir
-« Le timeout, en théorie et dans le code »). Il n'existe pas non plus
+Le parallélisme mérite la même prudence. `ADWSServer` règle
+`ForkingMixIn.max_children` sur `ServerConfig.max_connections`
+(`classes/server/server.py:27`), que fixe `ADWS_MAX_CONNECTIONS` : 40 par
+défaut, de 1 à 1000. Jusqu'à la version 1.0.4, `max_connections` valait 128
+mais n'était **jamais lu**, et le plafond effectif était la valeur par défaut de
+la bibliothèque standard Python, 40, que le défaut actuel reprend. Une session
+authentifiée restée silencieuse conserve son processus fils (environ 35 Mo
+mesurés sur le contrôleur de laboratoire) et l'une de ces places jusqu'à
+l'expiration de son délai d'inactivité, 300 secondes par défaut ; une connexion
+qui ne s'authentifie pas libère la sienne au plus tard 30 secondes après son
+ouverture (voir « Le timeout, en théorie et dans le code »). Il n'existe pas non plus
 d'équivalent au `MaxConcurrentCalls` de Microsoft, puisqu'un processus fils ne
 traite jamais qu'un message à la fois.
 
@@ -880,13 +881,13 @@ Comportement du serveur souverain :
 
 | Événement | Réaction | Ancrage |
 |---|---|---|
-| `EndRecord` reçu | journalise, sort de la boucle, ferme | `classes/server/protocol.py:189-192` |
+| `EndRecord` reçu | journalise, sort de la boucle, ferme | `classes/server/protocol.py:183-186` |
 | `socket.timeout` en lecture (300 s sans record) | émet un `EndRecord`, puis ferme | `classes/server/protocol.py:132-142` |
 | `ConnectionResetError` | émet un `EndRecord`, puis ferme | même bloc `except`, ligne 132 |
 | `BrokenPipeError` | émet un `EndRecord` (échec avalé) | même bloc `except`, ligne 132 |
 | `EOFError` / `OSError` | ferme sans rien émettre | `classes/server/protocol.py:145-148` |
-| Code de record inattendu | journalise un avertissement, ferme | `classes/server/protocol.py:194-196` |
-| Exception quelconque | journalise la trace, ferme | `classes/server/protocol.py:200-202` |
+| Code de record inattendu | journalise un avertissement, ferme | `classes/server/protocol.py:188-190` |
+| Exception quelconque | journalise la trace, ferme | `classes/server/protocol.py:194-196` |
 
 Le cas `BrokenPipeError` mérite d'être lu littéralement : le code tente d'écrire
 un `EndRecord` sur un tube déjà rompu, et l'échec de cette écriture est absorbé
@@ -898,28 +899,35 @@ pas de `EndRecord` en écho, il se contente de sortir.
 
 ## Le timeout, en théorie et dans le code
 
-Deux délais se succèdent sur la socket de la connexion :
+Trois délais s'appliquent à la socket de la connexion, tous réglés par le
+`DeadlineSocket` que `_serve` pose dessus (`classes/server/connection.py:63`) :
 
-- **Avant l'authentification**, `ConnectionHandler.handle` pose
- `self.request.settimeout(HANDSHAKE_TIMEOUT)`
- (`classes/server/connection.py:33`), constante valant 10 secondes
- (`classes/server/connection.py:19`). Ce délai
- borne chaque lecture du préambule et de la négociation GSSAPI, pour qu'un pair
- qui se connecte puis se tait libère vite son processus fils. C'est une borne
- par lecture et non sur l'ensemble du handshake : un pair qui envoie des
- records de préambule à moins de 10 secondes d'intervalle garde son processus
- sans limite de durée, défaut antérieur à la version 1.0.4. Une
- expiration à ce stade tombe dans le `except Exception` de `handle_preamble` ou
- de `handle_security` (`classes/server/protocol.py:71-73`, `:120-122`) : la
- connexion est fermée sans `EndRecord`.
+- **Avant l'authentification, chaque lecture** attend au plus
+ `HANDSHAKE_TIMEOUT`, 10 secondes (`classes/server/connection.py:20`), pour
+ qu'un pair qui se connecte puis se tait libère vite son processus fils.
+- **Avant l'authentification, le handshake entier**, préambule et négociation
+ GSSAPI, doit tenir dans `HANDSHAKE_DEADLINE`, 30 secondes comptées depuis la
+ connexion (`classes/server/connection.py:26`). Chaque lecture attend donc le
+ plus court des 10 secondes et de ce qui reste des 30
+ (`classes/server/deadline_socket.py:23-35`) ; celle qui atteint l'échéance
+ lève `TimeoutError` avec le message
+ `the client did not authenticate within 30 seconds`. Jusqu'à la version
+ 1.0.4, seule la borne par lecture existait : un pair qui envoyait des records
+ de préambule, ou un octet, à moins de 10 secondes d'intervalle gardait son
+ processus sans limite de durée. Une expiration à ce stade tombe dans le
+ `except Exception` de `handle_preamble` ou de `handle_security`
+ (`classes/server/protocol.py:71-73`, `:120-122`) : la connexion est fermée
+ sans `EndRecord`.
 - **Une fois la session établie** par `identity.required(...)`
- (`classes/server/connection.py:66`), `_serve` remplace ce délai par
- `self.config.server.timeout` (`classes/server/connection.py:69`), soit les
- 300 secondes de `ServerConfig.timeout` (`classes/server/config.py:20`) : c'est
- le délai d'inactivité d'une session authentifiée.
+ (`classes/server/connection.py:73`), `_serve` lève l'échéance et pose
+ `self.config.server.timeout` (`classes/server/connection.py:76`), soit
+ `ServerConfig.timeout`, 300 secondes par défaut, réglable de 1 à 86 400 par
+ `ADWS_IDLE_TIMEOUT` (`classes/server/server_config.py:34` et `:46`) : c'est le
+ délai d'inactivité d'une session authentifiée.
 
 Ces délais sont effectivement appliqués : `SocketStream.read` appelle
-directement `self._socket.recv` (`src/nettcp/stream/socket.py:25` et `:28`) et
+directement `self._socket.recv` (`src/nettcp/stream/socket.py:25` et `:28`),
+c'est-à-dire `DeadlineSocket.recv`, qui pose le délai avant chaque lecture, et
 ne repasse plus la socket en mode bloquant. Quand la lecture d'un record expire
 en phase 3, la branche `except socket_timeout` de
 `classes/server/protocol.py:132` émet un `EndRecord`
@@ -932,8 +940,8 @@ Côté Microsoft, le `receiveTimeout` de la liaison (`00:10:00` par défaut) est
 le délai au-delà duquel un service WCF ferme une session qui n'a reçu aucun
 message applicatif, et `channelInitializationTimeout` (30 s par défaut) borne
 l'authentification d'une connexion TCP entrante. Ce projet retient 300 secondes
-après l'authentification et 10 secondes par lecture avant, sans borne sur la
-durée totale du handshake.
+après l'authentification, et avant elle 10 secondes par lecture et 30 secondes
+en tout, la valeur par défaut de `channelInitializationTimeout`.
 
 > **Historique.** Jusqu'à samba-adws 1.0.3, les 10 secondes valaient pour toute
 > la connexion. Un client PowerShell resté silencieux plus de 10 secondes entre
@@ -942,11 +950,11 @@ durée totale du handshake.
 > d'énumération. Constat fait sur le contrôleur de laboratoire avec
 > samba-adws 1.0.3 et le module PowerShell SambaAD.
 
-La boucle de messages tente en outre de réduire le délai à deux secondes après
-chaque réponse (`classes/server/protocol.py:181-185`), sans effet : elle cible
+Jusqu'à la version 1.0.4, la boucle de messages tentait en outre de réduire le
+délai à deux secondes après chaque réponse, sans effet : elle ciblait
 `self.stream._socket`, mais `self.stream` est à ce stade un `GENSECStream`, qui
-n'expose pas d'attribut `_socket` — l'`AttributeError` est avalée par le
-`except Exception: pass` de `classes/server/protocol.py:184-185`.
+n'expose pas d'attribut `_socket` — l'`AttributeError` était avalée par un
+`except Exception: pass`. L'appel a été retiré.
 
 Les autres fins de session ne dépendent pas du délai. Si le client émet un RST,
 `ConnectionResetError` est levée et le serveur émet un `EndRecord` de
@@ -983,14 +991,14 @@ actuelle :
 
 Le mécanisme est uniforme. Chacune des trois phases de `ProtocolHandler` est
 enveloppée dans un `try` / `except Exception` qui journalise et renvoie `False`
-(`classes/server/protocol.py:71-73`, `:120-122`, `:200-202`).
+(`classes/server/protocol.py:71-73`, `:120-122`, `:194-196`).
 `ConnectionHandler.handle` teste ces retours et sort du bloc `try` sans écrire
-sur le socket (`classes/server/connection.py:60-72`) ; `socketserver` ferme
+sur le socket (`classes/server/connection.py:67-79`) ; `socketserver` ferme
 alors la socket. Les seules exceptions attrapées nommément au niveau connexion
 sont `BrokenPipeError`, `ConnectionResetError` et `EOFError`
-(`classes/server/connection.py:37-38`), traitées comme une déconnexion normale ;
+(`classes/server/connection.py:43-44`), traitées comme une déconnexion normale ;
 tout le reste tombe dans un `except Exception` qui journalise une trace
-(`classes/server/connection.py:39-40`).
+(`classes/server/connection.py:45-46`).
 
 Les déclencheurs concrets, par ordre de probabilité :
 
@@ -1067,7 +1075,8 @@ concerne exclusivement ce second mécanisme.
 | `src/nettcp/stream/nmf.py` | Émetteur de préambule côté client (debug) |
 | `src/nettcp/protocol2xml.py` | Rejeu de traces, dictionnaire in-band |
 | `classes/server/protocol.py` | Machine d'état des trois phases côté serveur |
-| `classes/server/connection.py` | Cycle de vie d'une connexion, délais de handshake (10 s) et d'inactivité (300 s) |
+| `classes/server/connection.py` | Cycle de vie d'une connexion, délais de handshake (10 s par lecture, 30 s en tout) et d'inactivité (300 s) |
+| `classes/server/deadline_socket.py` | Délai de chaque lecture et échéance du handshake |
 | `tools/work/proxy.py` | Proxy de capture/rejeu, hors runtime |
 
 ## Le lecteur générique de records
@@ -1242,11 +1251,11 @@ Par ordre décroissant de rapport bénéfice/coût :
  d'erreur côté PowerShell.
 - **4.** Valider explicitement mode, encodage et chaîne d'*upgrade*, plutôt que
  de s'en remettre aux exceptions de l'énumération.
-- **5.** Supprimer la réduction du délai à 2 secondes de
- `classes/server/protocol.py:181-185`, sans effet aujourd'hui : appliquée à la
- socket réelle, elle ramènerait le délai d'inactivité de 300 à 2 secondes et
- couperait la session entre deux cmdlets. Les `setblocking(1)` de
- `src/nettcp/stream/socket.py` ont déjà été retirés.
+- **5.** Supprimer la réduction du délai à 2 secondes que la boucle de messages
+ tentait après chaque réponse : appliquée à la socket réelle, elle aurait
+ ramené le délai d'inactivité de 300 à 2 secondes et coupé la session entre
+ deux cmdlets. C'est fait depuis la version qui suit la 1.0.4, comme le retrait
+ des `setblocking(1)` de `src/nettcp/stream/socket.py`.
 - **6.** Traiter la fermeture propre du client (`recv` rendant `b''`) comme un
  événement normal, pour cesser de journaliser une trace d'erreur à chaque fin
  de session.

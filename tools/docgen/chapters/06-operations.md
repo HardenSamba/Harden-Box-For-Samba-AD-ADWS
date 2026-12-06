@@ -1002,7 +1002,7 @@ singleton `_INSTANCE` n'est donc partagé par aucun autre fork. Un `Pull` qui
 arriverait sur une autre connexion que son `Enumerate` recevrait la faute
 `Invalid or expired enumeration context`. Pour la même raison, un contexte ne
 survit pas à sa connexion : une session restée muette plus de 300 secondes
-(`ServerConfig.timeout`, posé en `classes/server/connection.py:69`) est fermée
+(`ServerConfig.timeout`, `ADWS_IDLE_TIMEOUT`, posé en `classes/server/connection.py:76`) est fermée
 par le serveur, et le processus fils sort avec ses contextes, bien avant la TTL
 d'une heure. Jusqu'à samba-adws 1.0.3, ce délai était de 10 secondes.
 

@@ -1,87 +1,74 @@
-"""
-ADWS TCP Server - Entry point for handling client connections
-"""
+"""The ADWS listener: one forked process per client connection."""
 
 import socketserver
-from typing import Any, Type
+from typing import Type, cast
 
 from classes.server.config import Config
 from classes.server.connection import ConnectionHandler
 
 
+# Accepts client connections on the ADWS port and serves each one in its own
+# child process, at most `max_connections` of them at a time.
 class ADWSServer:
-    """Main ADWS server class"""
 
-    def __init__(self, config: Config):
+    # Checks the directory bindings, then binds the listener. The address is
+    # made reusable before the bind, or a socket left in TIME_WAIT by the
+    # previous run makes a restart fail with EADDRINUSE.
+    def __init__(self, config: Config) -> None:
         self.config = config
         self.logger = config.get_logger("server")
-
-        # Verify LDB modules are available
         self._verify_ldb_backends()
-
-        # Create socket server with connection handler.
-        # Defer bind/activate so SO_REUSEADDR is set BEFORE bind, otherwise a
-        # TIME_WAIT socket on the port makes a restart fail with EADDRINUSE.
         self.server = socketserver.ForkingTCPServer(
             (config.server.host, config.server.port),
             self._create_handler_class(),
             bind_and_activate=False,
         )
         self.server.allow_reuse_address = True
+        self.server.max_children = config.server.max_connections
         self.server.server_bind()
         self.server.server_activate()
 
+    # Logs whether the Samba configuration loads and a system session opens.
     def _verify_ldb_backends(self) -> None:
-        """Verify that needed LDB backends are available"""
         try:
             from samba.auth import system_session
             from samba.param import LoadParm
 
             self.logger.info("[LDB] Checking backends...")
-
-            # Try to load config
             lp = LoadParm()
             lp.load_default()
             self.logger.info("[LDB] Samba config loaded OK")
-
-            # Check for search module
             try:
                 system_session()
                 self.logger.info("[LDB] System session created OK")
             except Exception as e:
                 self.logger.warning(f"[LDB] System session issue: {str(e)}")
-
             self.logger.info("[LDB] Backend verification passed")
         except Exception as e:
             self.logger.error(f"[LDB] Backend verification failed: {str(e)}")
             self.logger.error("[LDB] Samba/LDB modules may not be properly installed")
 
-    def _create_handler_class(self) -> Type[socketserver.BaseRequestHandler]:
-        """Create handler class with config injected"""
-        config = self.config
-        logger = self.logger
+    # The connection handler class, bound to this server's config and logger.
+    def _create_handler_class(self) -> Type[ConnectionHandler]:
+        return cast(Type[ConnectionHandler], type(
+            "ConfiguredHandler", (ConnectionHandler,),
+            {"config": self.config, "logger": self.logger}))
 
-        class ConfiguredHandler(ConnectionHandler):
-            def __init__(self, *args: Any, **kwargs: Any) -> None:
-                self.config = config
-                self.logger = logger
-                super().__init__(*args, **kwargs)
-
-        return ConfiguredHandler
-
+    # Serves connections until interrupted, then closes the listener.
     def start(self) -> None:
-        """Start the server"""
+        settings = self.config.server
         self.logger.info(
-            f"ADWS server started on {self.config.server.host}:{self.config.server.port}"
-        )
+            f"ADWS server started on {settings.host}:{settings.port}, at most "
+            f"{settings.max_connections} connections, sessions idle for "
+            f"{settings.timeout} s closed")
         try:
             self.server.serve_forever()
         except KeyboardInterrupt:
             self.logger.info("Server shutdown requested")
             self.stop()
 
+    # Stops serving and closes the listening socket.
     def stop(self) -> None:
-        """Stop the server"""
         self.server.shutdown()
         self.server.server_close()
         self.logger.info("Server stopped")

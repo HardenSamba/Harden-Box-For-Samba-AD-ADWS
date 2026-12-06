@@ -582,9 +582,9 @@ Conséquences, à connaître :
  aucune. C'est une simplification, pas un bug : il n'y a rien d'autre à
  atteindre.
 - **L'en-tête `ad:identity` n'existe pas** dans le protocole ni dans ce code. L'identité de l'appelant est portée par le contexte GSSAPI
- de la connexion, pas par un en-tête SOAP — cf. `connection.py:66`, qui
+ de la connexion, pas par un en-tête SOAP — cf. `connection.py:73`, qui
  construit le `session_info` transmis au dispatcher
- (`connection.py:70`), lequel le pousse dans chaque `BaseHandler` via le
+ (`connection.py:77`), lequel le pousse dans chaque `BaseHandler` via le
  `HandlerRegistry` (`handler_registry.py:12`) puis dans `SambaDB`
  (`base.py:21`). Toute mention d'un en-tête `identity` serait une
  invention.
@@ -1492,16 +1492,18 @@ L'appelant est `ProtocolHandler.handle_messages`
 (`classes/server/protocol.py:124`), boucle de lecture de records NMF qui
 aiguille sur le champ `code` : `0x0c` (`PreambleEndRecord`) déclenche un
 `PreambleAckRecord` (`protocol.py:152-156`), `0x07` (`EndRecord`) ferme la
-conversation (`:189-192`), et `0x06` (`SizedEnvelopedMessageRecord`,
+conversation (`:183-186`), et `0x06` (`SizedEnvelopedMessageRecord`,
 `src/nettcp/nmf.py:348-349`) est le seul code qui atteigne le dispatcher
 (`:159`, appel en `:166`). La réponse est réemballée dans un
 `SizedEnvelopedMessageRecord` (`:172-175`) puis écrite sur le
 `GENSECStream`, donc scellée GSSAPI à l'écriture. Détail d'exploitation :
-`protocol.py:181-185` tente ensuite d'abaisser le délai d'attente de la socket
-à deux secondes, sans effet (`self.stream` n'a pas d'attribut `_socket`) ; le
-délai en vigueur est `ServerConfig.timeout`, 300 secondes, posé après
-l'authentification (`classes/server/connection.py:69`). Une pause plus longue
-côté client se traduit par une fermeture de connexion, pas par une faute SOAP.
+le délai d'attente du message suivant est `ServerConfig.timeout`, 300 secondes
+par défaut (`ADWS_IDLE_TIMEOUT`), posé après l'authentification
+(`classes/server/connection.py:76`). Une pause plus longue côté client se
+traduit par une fermeture de connexion, pas par une faute SOAP. Jusqu'à la
+version 1.0.4, la boucle tentait en outre d'abaisser ce délai à deux secondes
+après chaque réponse, sans effet (`self.stream` n'a pas d'attribut `_socket`) ;
+l'appel a été retiré.
 
 ## Le chemin d'erreur
 
