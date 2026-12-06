@@ -71,8 +71,8 @@ def check_action(root: ET.Element, expected: str, target: Optional[str]) -> None
 # where "CreateFailed", "ModifyFailed", "DeleteFailed", "InvalidRequest" and
 # "ActionNotSupported" live. Reading it is the difference between telling a
 # caller which of those happened and collapsing every write failure to
-# "SOAPFault"; only SetPassword sets a subcode, so without this the write
-# surface is where the loss lands.
+# "SOAPFault"; on the write surface only SetPassword sets a subcode, so without
+# this that is where the loss lands.
 #
 # A ShortError of more than one word is not a code and is not used as one:
 # `FaultBuilder` falls back to the whole message when a handler names no short

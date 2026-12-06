@@ -1132,7 +1132,7 @@ Trois détails d'enveloppe conditionnent l'acceptation par le client
 
 | Message | Handler | Corps de réponse | Faute si contexte inconnu |
 |---|---|---|---|
-| `Renew` | `classes/handlers/renew.py` | `Expires` + `EnumerationContext` | `s:Sender`, texte `Invalid or expired…` |
+| `Renew` | `classes/handlers/renew.py` | `Expires` + `EnumerationContext` | `s:Sender`, sous-code `wsen:InvalidEnumerationContext`, texte `Invalid or expired…` |
 | `GetStatus` | `classes/handlers/get_status.py` | `Expires` seul | idem |
 | `Release` | `classes/handlers/release.py` | `<s:Body />` vide | aucune, `ReleaseResponse` normal ; `Invalid or expired…` si l'identifiant manque |
 
@@ -1140,7 +1140,7 @@ Trois détails d'enveloppe conditionnent l'acceptation par le client
 (`renew.py:19-21`) sans lire la durée demandée par le client. `GetStatus`
 renvoie l'expiration réelle stockée (`get_status.py:24`). Les deux emploient
 `FaultBuilder.invalid_enumeration_context`
-(`classes/faults/faults.py:43-48`). `Release` supprime l'entrée du dictionnaire
+(`classes/faults/faults.py:58-63`). `Release` supprime l'entrée du dictionnaire
 et répond même si le contexte n'existait plus
 (`release.py:27-34`, `enumeration_registry.py:60-65`).
 
@@ -1152,7 +1152,8 @@ prévoit WS-Enumeration § 3.2 : une fois `EndOfSequence` renvoyé, le contexte
 est invalide, un `Pull` ultérieur DEVRAIT recevoir la faute
 `wsen:InvalidEnumerationContext` et NE DOIT PAS recevoir de `PullResponse`, et le
 client NE DEVRAIT PAS envoyer de `Release`. Un `Pull` sur ce contexte reçoit
-donc `Invalid or expired enumeration context`. Un `Release` reçoit un
+donc la faute `wsen:InvalidEnumerationContext`, de texte
+`Invalid or expired enumeration context`. Un `Release` reçoit un
 `ReleaseResponse` normal : la spécification laisse le serveur ignorer un
 `Release` sur un contexte invalide, et [MS-WSDS] § 3.1.4.5 ne définit aucune
 faute de contexte invalide pour `Release`. Un `EnumerateResponse` ne termine
@@ -1583,22 +1584,25 @@ Trois familles de fautes coexistent :
 
 | Générateur | Fichier | `<s:Code><s:Value>` | Forme du `Detail` |
 |---|---|---|---|
-| `directory_error` | `classes/faults/faults.py:13-22` | `s:Receiver` | `<da:Fault>` + `ShortError`/`LongError` |
-| `access_denied` | `faults.py:24-26` | `s:Sender` | aucun |
-| `custom_action_fault` | `faults.py:28-41` | `s:Receiver` | `<{Nom}Fault>` à quatre champs |
-| `invalid_enumeration_context` | `faults.py:43-48` | `s:Sender` | aucun |
+| `directory_error` | `classes/faults/faults.py:22-30` | `s:Receiver` | `<da:Fault>` + `ShortError`/`LongError` |
+| `access_denied` | `faults.py:34-35` | `s:Sender` | aucun |
+| `custom_action_fault` | `faults.py:40-52` | `s:Receiver` | `<{Nom}Fault>` à quatre champs |
+| `invalid_enumeration_context` | `faults.py:58-63` | `s:Sender` | aucun |
 | `TypedFaults.*` | `classes/faults/typed_faults.py` | `s:Sender` sauf `directory` | `Code` + `Message` |
 
 Le `Detail` de `custom_action_fault` porte exactement quatre éléments dans
-l'espace `CustomActions` (`faults.py:30-37`) : `<ArgumentError xsi:nil="true">`,
+l'espace `CustomActions` (`faults.py:41-48`) : `<ArgumentError xsi:nil="true">`,
 `<DirectoryError xsi:nil="true">`, `<Error>` et `<ShortError>`, les deux
-derniers recevant le même texte. C'est aussi le seul générateur à positionner à
-la fois un `<s:Subcode>` (`ca:{Nom}Fault`, `faults.py:40`) et une action de
-faute spécifique — `http://schemas.microsoft.com/2008/1/ActiveDirectory/Data/fault`,
-`src/soap/namespaces.py:13` — là où tous les autres retombent sur l'action
-générique `http://www.w3.org/2005/08/addressing/soap/fault`
-(`classes/soap/soap_envelope.py:18`). C'est ce que le module PowerShell attend
-pour les actions personnalisées.
+derniers recevant le même texte. C'est aussi l'un des deux générateurs à
+positionner à la fois un `<s:Subcode>` (`ca:{Nom}Fault`, `faults.py:51`) et une
+action de faute spécifique — `http://schemas.microsoft.com/2008/1/ActiveDirectory/Data/fault`,
+`src/soap/namespaces.py:13`. L'autre est `invalid_enumeration_context` :
+`wsen:InvalidEnumerationContext` et `http://schemas.xmlsoap.org/ws/2004/09/enumeration/fault`
+(`faults.py:62`, [MS-WSDS] § 3.1.4.2.1.2). La première forme est celle que le
+module PowerShell attend pour les actions personnalisées ; les autres
+générateurs retombent sur l'action générique
+`http://www.w3.org/2005/08/addressing/soap/fault`
+(`classes/soap/soap_envelope.py:18`).
 
 `TypedFaults` (`classes/faults/typed_faults.py:14-64`) offre cinq familles
 prêtes à l'emploi, adossées aux constantes de `src/faults/fault_codes.py:6-24`

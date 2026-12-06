@@ -243,13 +243,15 @@ def test_an_uncorrelated_response_is_refused(monkeypatch: pytest.MonkeyPatch) ->
     assert raised.value.code == "CorrelationError"
 
 
-# An expired context comes back as the server's own reason.
+# An expired context comes back as the server's own reason, and as the subcode
+# FaultBuilder.invalid_enumeration_context sets ([MS-WSDS] 3.1.4.2.1.2).
 def test_a_fault_carries_the_reason_the_server_gave(monkeypatch: pytest.MonkeyPatch) -> None:
     def script(payload: bytes) -> bytes:
         correlation = message_id_of(payload)
         body = (
-            '<s:Fault><s:Code><s:Value>s:Receiver</s:Value></s:Code><s:Reason>'
-            '<s:Text>Invalid or expired enumeration context: ctx-1</s:Text>'
+            '<s:Fault><s:Code><s:Value>s:Sender</s:Value><s:Subcode>'
+            '<s:Value>wsen:InvalidEnumerationContext</s:Value></s:Subcode></s:Code>'
+            '<s:Reason><s:Text>Invalid or expired enumeration context: ctx-1</s:Text>'
             '</s:Reason></s:Fault>'
         )
         return envelope(PULL_RESPONSE_ACTION, correlation, body)
@@ -257,6 +259,7 @@ def test_a_fault_carries_the_reason_the_server_gave(monkeypatch: pytest.MonkeyPa
     with pytest.raises(ADWSClientError) as raised:
         client(monkeypatch, script).pull("ctx-1")
     assert "expired enumeration context" in str(raised.value)
+    assert raised.value.code == "InvalidEnumerationContext"
 
 
 # An object carrying none of the projected attributes does not lose the page.

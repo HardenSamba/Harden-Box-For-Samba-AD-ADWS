@@ -45,7 +45,7 @@ LOOKUPS_BEFORE_THE_FIX_BROKE = EnumerationRegistry.MAX_CONTEXTS + 1
 def handlers() -> Iterator[Dict[str, ModuleType]]:
     with imported_over_stubs("classes.handlers.base"):
         yield {name: importlib.import_module(f"classes.handlers.{name}")
-               for name in ("enumerate", "pull", "release")}
+               for name in ("enumerate", "pull", "release", "renew", "get_status")}
 
 
 class Entry(dict):  # type: ignore[type-arg]
@@ -120,6 +120,22 @@ def fault_reason(response: ET.Element) -> Optional[str]:
     return None if text is None else text.text
 
 
+# Checks that a response is the invalid-context fault of [MS-WSDS] 3.1.4.2.1.2
+# (sender code, wsen:InvalidEnumerationContext subcode, WS-Enumeration fault
+# action) and returns its reason. The subcode is a QName, so its prefix has to
+# be declared: ElementTree drops declarations, hence the look at the raw text.
+def invalid_context_reason(raw: str) -> Optional[str]:
+    root = ET.fromstring(raw)
+    fault = root.find(f"./{{{SOAP}}}Body/{{{SOAP}}}Fault")
+    assert fault is not None, raw
+    assert root.findtext(f"./{{{SOAP}}}Header/{{{WSA}}}Action") == f"{WSEN}/fault"
+    assert fault.findtext(f"./{{{SOAP}}}Code/{{{SOAP}}}Value") == "s:Sender"
+    subcode = fault.findtext(f"./{{{SOAP}}}Code/{{{SOAP}}}Subcode/{{{SOAP}}}Value")
+    assert subcode == "wsen:InvalidEnumerationContext"
+    assert f'xmlns:wsen="{WSEN}"' in raw
+    return fault_reason(root)
+
+
 # A registry of its own for each test, standing in for the per-process one.
 @pytest.fixture
 def registry(handlers: Dict[str, ModuleType], logger: logging.Logger,
@@ -186,10 +202,31 @@ def test_a_search_that_finds_nothing_ends_on_its_first_pull(
 def test_a_pull_after_the_end_of_sequence_is_refused(client: Client) -> None:
     ctx_id = client.start(user_dn(0), "Base")
     assert ended(client.pull(ctx_id))
-    response = client.pull(ctx_id)
+    raw = client.pull_handler.handle(client.request(enumeration_context=ctx_id))
+    response = ET.fromstring(raw)
     assert response.find(f".//{{{WSEN}}}PullResponse") is None
-    assert fault_reason(response) == f"Invalid or expired enumeration context: {ctx_id}"
+    assert invalid_context_reason(raw) == f"Invalid or expired enumeration context: {ctx_id}"
     assert response.findtext(f".//{{{WSA}}}RelatesTo") == f"urn:uuid:{client.sent}"
+
+
+# [MS-WSDS] gives Pull, Renew and GetStatus the same fault for a context the
+# server does not hold (3.1.4.2.1.2, 3.1.4.3.1.1, 3.1.4.4.1.1); Release uses it
+# only for a request that names no context at all.
+@pytest.mark.parametrize("module, handler, ctx_id, named", [
+    ("pull", "PullHandler", "gone", "gone"),
+    ("renew", "RenewHandler", "gone", "gone"),
+    ("get_status", "GetStatusHandler", "gone", "gone"),
+    ("release", "ReleaseHandler", None, "(missing)"),
+])
+def test_an_unusable_context_gets_the_wsds_invalid_context_fault(
+        handlers: Dict[str, ModuleType], logger: logging.Logger,
+        registry: EnumerationRegistry, module: str, handler: str,
+        ctx_id: Optional[str], named: str) -> None:
+    answering = getattr(handlers[module], handler)(logger)
+    raw = answering.handle(RequestContext(action="test", message_id="urn:uuid:unusable",
+                                          enumeration_context=ctx_id))
+    assert invalid_context_reason(raw) == f"Invalid or expired enumeration context: {named}"
+    assert ET.fromstring(raw).findtext(f".//{{{WSA}}}RelatesTo") == "urn:uuid:unusable"
 
 
 # WS-Enumeration 3.2 leaves a Release on an ended context to the server, which

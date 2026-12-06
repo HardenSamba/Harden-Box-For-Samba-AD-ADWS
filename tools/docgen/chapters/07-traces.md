@@ -1291,7 +1291,7 @@ DC=samdom,DC=example,DC=com, entry does not exist!')
 | 4 S | routage | — | `Delete` → `TransferHandler` | `src/handlers/handler_routing.py:38` |
 | 5 S | LDB | — | `db.delete(Dn(...))` → `LdbError` | `classes/handlers/delete.py:30` |
 | 6 S | handler | — | capture locale + `logger.exception` | `classes/handlers/delete.py:33-37` |
-| 7 S | faute | — | `directory_error(msgid, msg, code)` | `classes/faults/faults.py:13-22` |
+| 7 S | faute | — | `directory_error(msgid, msg, code)` | `classes/faults/faults.py:22-30` |
 | 8 S | SOAP | — | enveloppe + `RelatesTo` | `classes/soap/soap_envelope.py:46-59` |
 | 9 S | WCF | — | XML → records + `\x00` | `classes/handlers/dispatcher.py:45-50` |
 | 10 S→C | NMF | `0x06` | fault SOAP, 1224 o | `classes/server/message_phase.py:74` |
@@ -1305,7 +1305,7 @@ d'exception ; du point de vue de la couche NMF, l'échange est nominal.
 ## La faute complète
 
 Rendu littéral de `FaultBuilder.directory_error`
-(`classes/faults/faults.py:13-22`) passé dans `SoapEnvelope.fault`
+(`classes/faults/faults.py:22-30`) passé dans `SoapEnvelope.fault`
 (`classes/soap/soap_envelope.py:46-59`). Les déclarations de namespace de
 l'enveloppe sont abrégées ici : ce sont les onze de `NS_DECL`
 (`classes/soap/soap_envelope.py:23-30`), déjà listées au scénario 3.
@@ -1367,17 +1367,20 @@ Quatre familles coexistent, chacune avec son enveloppe de détail.
 
 | Constructeur | `s:Code` | Détail | Fichier |
 |---|---|---|---|
-| `directory_error` | `s:Receiver` | `da:Fault` / ShortError+LongError | `faults.py:13` |
-| `access_denied` | `s:Sender` | aucun | `faults.py:24` |
-| `custom_action_fault` | `s:Receiver` | `<{Nom}Fault>` + Subcode `ca:` | `faults.py:28` |
-| `invalid_enumeration_context` | `s:Sender` | aucun | `faults.py:43` |
+| `directory_error` | `s:Receiver` | `da:Fault` / ShortError+LongError | `faults.py:22` |
+| `access_denied` | `s:Sender` | aucun | `faults.py:34` |
+| `custom_action_fault` | `s:Receiver` | `<{Nom}Fault>` + Subcode `ca:` | `faults.py:40` |
+| `invalid_enumeration_context` | `s:Sender` | aucun ; Subcode `wsen:InvalidEnumerationContext` | `faults.py:58` |
 
-`custom_action_fault` est la seule à poser un `<s:Subcode>` et à changer l'action
-de faute pour `…/ActiveDirectory/Data/fault`
-(`classes/faults/faults.py:38-41`, `src/soap/namespaces.py:13`) — c'est la forme
-attendue pour les actions personnalisées. Son détail contient quatre éléments :
+`custom_action_fault` pose un `<s:Subcode>` et change l'action de faute pour
+`…/ActiveDirectory/Data/fault` (`classes/faults/faults.py:49-52`,
+`src/soap/namespaces.py:13`) — c'est la forme attendue pour les actions
+personnalisées. `invalid_enumeration_context` fait de même avec
+`wsen:InvalidEnumerationContext` et `…/2004/09/enumeration/fault`
+(`faults.py:59-63`), comme le prescrit [MS-WSDS] § 3.1.4.2.1.2. Le détail de
+`custom_action_fault` contient quatre éléments :
 `ArgumentError` et `DirectoryError` en `xsi:nil="true"`, puis `Error` et
-`ShortError` (`classes/faults/faults.py:31-37`).
+`ShortError` (`classes/faults/faults.py:41-48`).
 
 `TypedFaults` fournit en parallèle cinq familles typées
 (`classes/faults/typed_faults.py:16-64`), toutes de forme
@@ -1397,13 +1400,14 @@ Deux constats s'imposent, tous deux vérifiables par simple recherche.
  `BaseHandler.typed_faults` (`classes/handlers/base.py:28`) et jamais
  déréférencée ailleurs. Toutes les fautes réellement émises passent par
  `FaultBuilder`.
-- **Les seize constantes de noms de `src/faults/fault_codes.py:6-24` ne sont
- importées nulle part.** Seules les quatre constantes de namespace du haut du
- fichier (`:1-4`) le sont, par `typed_faults.py:4-10`. Les noms
+- **Une seule des seize constantes de noms de `src/faults/fault_codes.py:6-24`
+ est importée** : `WSEN_INVALID_CONTEXT`, par `classes/faults/faults.py:4`,
+ pour la faute de contexte invalide. Les quatre constantes de namespace du haut
+ du fichier (`:1-4`) le sont par `typed_faults.py:4-10`. Les noms
  `CannotProcessFilter`, `EncodingLimit`, `FragmentDialectNotSupported`,
  `SchemaValidationError`, `AccessDenied`, `DestinationUnreachable`,
  `EndpointUnavailable`, `ActionNotSupportedFault`, `UnwillingToPerform`,
- `InvalidRepresentation`, `InvalidEnumerationContext`, `TimedOut`,
+ `InvalidRepresentation`, `TimedOut`,
  `UnableToRenew`, `InvalidExpirationTime`,
  `FilterDialectRequestedUnavailable` et `EnumerationContextLimitExceeded` sont
  donc du vocabulaire déclaré, pas du vocabulaire émis.

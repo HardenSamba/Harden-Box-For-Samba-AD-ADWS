@@ -445,11 +445,14 @@ toutes vérifiées dans le code de référence :
 | `http://schemas.xmlsoap.org/ws/2004/09/enumeration/fault` | Service ADWS Microsoft |
 | `http://schemas.microsoft.com/2008/1/ActiveDirectory/Data/fault` | Service ADWS Microsoft |
 
-Le projet n'utilise que la dernière — via `FAULT_NS` — et uniquement pour
-les fautes d'actions personnalisées (`classes/faults/faults.py:40`). Sur ce
+Le projet n'en utilise que deux. La dernière, via `FAULT_NS`, sert aux
+fautes d'actions personnalisées (`classes/faults/faults.py:51`). Sur ce
 point précis il est **exactement conforme** : le générateur de fautes du service ADWS Microsoft et
 `:491` passent la même URI comme `faultAction` pour toutes les
-`CustomActionFault`. Pour tout le reste, **écart assumé :** la valeur
+`CustomActionFault`. Celle de WS-Enumeration sert à la faute de contexte
+invalide (`faults.py:62`), comme le prescrit [MS-WSDS] § 3.1.4.2.1.2 ;
+jusqu'à samba-adws 1.0.4, cette faute retombait sur l'action par défaut.
+Pour tout le reste, **écart assumé :** la valeur
 d'`a:Action` d'une faute compte peu pour le client tant que `RelatesTo` est
 correct, mais l'aligner rendrait les captures plus lisibles et le mapping
 vers les fautes déclarées plus direct.
@@ -1149,13 +1152,14 @@ Faits précis, tous vérifiables ligne à ligne :
  **aucune faute ne peut être produite sans `RelatesTo`**.
 
 Deux valeurs seulement sont employées pour `<s:Code><s:Value>` :
-`s:Sender` (constante `FaultBuilder.SENDER`, `classes/faults/faults.py:10`)
-et `s:Receiver` (`FaultBuilder.RECEIVER`, `faults.py:11`). Ce sont les
+`s:Sender` (constante `FaultBuilder.SENDER`, `classes/faults/faults.py:16`)
+et `s:Receiver` (`FaultBuilder.RECEIVER`, `faults.py:17`). Ce sont les
 codes SOAP 1.2 standards : faute imputable à l'émetteur, ou au récepteur.
 
 > **Le sous-code est limité aux préfixes de `NS_DECL`.** Un sous-code SOAP
 > 1.2 est un QName : son préfixe doit être déclaré sur l'enveloppe. `ca:`
-> l'est (`soap_envelope.py:28`), donc `ca:SetPasswordFault` est valide.
+> l'est (`soap_envelope.py:28`), comme `wsen:` (`:25`), donc
+> `ca:SetPasswordFault` et `wsen:InvalidEnumerationContext` sont valides.
 > Mais un futur `wsman:AccessDenied` produirait un préfixe **non lié** —
 > `wsman` n'est pas dans `NS_DECL` — donc un XML rejeté par le lecteur .NET.
 > Câbler `TypedFaults` demande donc de toucher aussi à `NS_DECL`, pas
@@ -1163,23 +1167,27 @@ codes SOAP 1.2 standards : faute imputable à l'émetteur, ou au récepteur.
 
 ## Générateurs disponibles
 
-`FaultBuilder` (`classes/faults/faults.py:8`) — quatre fabriques :
+`FaultBuilder` (`classes/faults/faults.py:14`) — quatre fabriques :
 
 | Méthode | Code | Sous-code | Détail |
 |---|---|---|---|
 | `directory_error` | `s:Receiver` | aucun | `<da:Fault>` ShortError + LongError |
 | `access_denied` | `s:Sender` | aucun | aucun |
 | `custom_action_fault` | `s:Receiver` | `ca:{nom}` | `<{nom}>` du namespace CA |
-| `invalid_enumeration_context` | `s:Sender` | aucun | aucun |
+| `invalid_enumeration_context` | `s:Sender` | `wsen:InvalidEnumerationContext` | aucun |
 
-`custom_action_fault` (`faults.py:28-41`) est la seule qui change aussi
+`custom_action_fault` (`faults.py:40-52`) change aussi
 l'action : elle passe `action=FAULT_NS`, soit
 `http://schemas.microsoft.com/2008/1/ActiveDirectory/Data/fault`. C'est
 **exactement** l'`Action` déclarée par toutes les fautes de custom
 actions. Les douze noms de faute concernés se répartissent en six pour
 AccountManagement et cinq pour TopologyManagement, plus `GetVersionFault`.
+`invalid_enumeration_context` (`faults.py:58-63`) fait de même avec
+`http://schemas.xmlsoap.org/ws/2004/09/enumeration/fault`, l'`Action` que
+[MS-WSDS] § 3.1.4.2.1.2 donne à `wsen:InvalidEnumerationContext` ; jusqu'à
+samba-adws 1.0.4, elle n'avait ni sous-code ni action propre.
 
-Le sous-code `ca:{nom}` produit par `faults.py:40` est lui aussi correct :
+Le sous-code `ca:{nom}` produit par `faults.py:51` est lui aussi correct :
 toutes ces fautes portent
 `Namespace = "…/2008/1/ActiveDirectory/CustomActions"`, et WCF compose le
 sous-code SOAP 1.2 à partir du couple (Namespace, Name).
@@ -1189,7 +1197,7 @@ sous-code SOAP 1.2 à partir du couple (Namespace, Name).
 >, et `receiverFault: false` se traduit
 > par `FaultCode.CreateSenderFaultCode`, donc
 > `<s:Value>s:Sender</s:Value>`. Ce projet émet `cls.RECEIVER`, soit
-> `s:Receiver` (`faults.py:39`). Le sous-code est le bon, le code
+> `s:Receiver` (`faults.py:50`). Le sous-code est le bon, le code
 > principal ne l'est pas. Un client qui trie ses erreurs entre « ma faute »
 > et « faute du serveur » classera donc à tort toute erreur d'action
 > personnalisée du côté serveur.
@@ -1210,7 +1218,7 @@ Son détail reproduit la forme `CustomActionFault` de la référence :
 Les quatre membres correspondent aux propriétés `ArgumentError`
 , `Error` (`:42-53`), `DirectoryError`
 (`:55-66`) et `ShortError` (`:68-79`) de la classe abstraite
-`CustomActionFault`. L'ordre d'émission de `faults.py:32-35` —
+`CustomActionFault`. L'ordre d'émission de `faults.py:43-46` —
 `ArgumentError`, `DirectoryError`, `Error`, `ShortError` — est l'ordre
 alphabétique du sérialiseur par contrat de données : c'est le bon, bien qu'il ne soit
 pas l'ordre de déclaration en C#.
@@ -1339,8 +1347,9 @@ le suivant.
 | `SubscribeHandler` | `except Exception` | `directory_error(…, "SubscribeFault")` |
 | handlers d'actions CA | `except Exception` | `custom_action_fault(…, "{Op}Fault")` |
 | `GroupHandler._modify_member` | `except Exception` | `custom_action_fault(…, "{label}Fault")` |
-| `GetStatusHandler` / `RenewHandler` | contexte absent/expiré | `invalid_enumeration_context` |
-| `EnumerateHandler` / `PullHandler` / `ReleaseHandler` | `ADWSException` remontée | faute générique du dispatcher |
+| `PullHandler` / `GetStatusHandler` / `RenewHandler` | contexte absent, expiré ou terminé | `invalid_enumeration_context` |
+| `ReleaseHandler` | identifiant absent | `invalid_enumeration_context` |
+| `EnumerateHandler` | `ADWSException` remontée | faute générique du dispatcher |
 | `GetHandler` | `except Exception` | `build_soap_fault` générique |
 
 Dans tous les cas, le texte de l'exception Samba — typiquement
@@ -1438,9 +1447,9 @@ lignes suivantes désigne un symbole défini, correct, et jamais atteint :
 |---|---|---|
 | `ENV_NS_MAP` | `src/soap/namespaces.py:18-30` | aucun import |
 | `WSMAN_FAULT` | `src/soap/namespaces.py:14` | aucun import |
-| les 16 noms de faute | `src/faults/fault_codes.py:6-24` | aucun import |
+| 15 des 16 noms de faute | `src/faults/fault_codes.py:6-24` | aucun import (`WSEN_INVALID_CONTEXT` l'est, par `faults.py:4`) |
 | `TypedFaults` (5 fabriques) | `classes/faults/typed_faults.py` | jamais appelée |
-| `FaultBuilder.access_denied` | `classes/faults/faults.py:24-26` | jamais appelée |
+| `FaultBuilder.access_denied` | `classes/faults/faults.py:34-35` | jamais appelée |
 | 6 sous-classes d'`ADWSException` | `classes/faults/exceptions.py:13-35` | jamais levées |
 | `InstanceIndex` | `classes/directory/instance_index.py` | aucun handler consommateur |
 | `ADWSException.code` | `classes/faults/exceptions.py:10` | jamais renseigné |

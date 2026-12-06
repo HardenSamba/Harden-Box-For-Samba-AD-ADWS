@@ -266,7 +266,9 @@ WS-Enumeration § 3.2:
 
 - **`Pull`**: once `EndOfSequence` has been returned the context is invalid; a later `Pull`
   SHOULD get a `wsen:InvalidEnumerationContext` fault and MUST NOT get a `PullResponse`. It
-  gets the `Invalid or expired enumeration context` fault an unknown context gets.
+  gets the fault an unknown context gets: code `s:Sender`, subcode
+  `wsen:InvalidEnumerationContext`, reason `Invalid or expired enumeration context`
+  ([MS-WSDS] § 3.1.4.2.1.2).
 - **`Release`**: the client SHOULD NOT send one after `EndOfSequence`, and for an invalid
   context the server MAY ignore the request or MAY fault. [MS-WSDS] § 3.1.4.5 defines no
   invalid-context fault for `Release`. samba-adws answers an ordinary `ReleaseResponse`,

@@ -97,6 +97,16 @@ sequence has ended: the `Pull` that answered with `wsen:EndOfSequence` released 
 as WS-Enumeration § 3.2 makes it invalid from then on (see
 [03-protocole.md](03-protocole.md#lifetime-of-an-enumeration-context)).
 
+That fault is the one [MS-WSDS] specifies for `Pull`, `Renew` and `GetStatus`
+(§ 3.1.4.2.1.2, 3.1.4.3.1.1 and 3.1.4.4.1.1): code `s:Sender`, subcode
+`wsen:InvalidEnumerationContext`, action
+`http://schemas.xmlsoap.org/ws/2004/09/enumeration/fault`, built by
+`FaultBuilder.invalid_enumeration_context`
+([`faults.py`](../classes/faults/faults.py)). Its detail is empty, which the
+specification allows; the Microsoft service puts an `ad:FaultDetail` there. Up to
+samba-adws 1.0.4 the fault had no subcode and the generic WS-Addressing fault
+action, so a client could tell it apart only by its reason text.
+
 `Release` faults only on the missing identifier. A context the registry does not
 hold — released already, ended by the `Pull` that returned `EndOfSequence`, evicted,
 or expired and dropped by the registry — is answered

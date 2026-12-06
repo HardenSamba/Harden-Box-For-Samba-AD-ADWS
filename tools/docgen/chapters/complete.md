@@ -7752,14 +7752,17 @@ dans le code de référence :
 | `http://schemas.xmlsoap.org/ws/2004/09/enumeration/fault` | Service ADWS Microsoft |
 | `http://schemas.microsoft.com/2008/1/ActiveDirectory/Data/fault` | Service ADWS Microsoft |
 
-Le projet n'utilise que la dernière, via `FAULT_NS`, et uniquement pour les
-fautes d'actions personnalisées (`classes/faults/faults.py:40`). Sur ce
+Le projet n'en utilise que deux. La dernière, via `FAULT_NS`, sert aux
+fautes d'actions personnalisées (`classes/faults/faults.py:51`). Sur ce
 point précis il est **exactement conforme** : le générateur de fautes du
 service ADWS Microsoft et `:491` passent la même URI comme `faultAction`
-pour toutes les `CustomActionFault`. Pour tout le reste, **écart assumé :**
-la valeur d'`a:Action` d'une faute compte peu pour le client tant que
-`RelatesTo` est correct, mais l'aligner rendrait les captures plus lisibles
-et le mapping vers les fautes déclarées plus direct.
+pour toutes les `CustomActionFault`. Celle de WS-Enumeration sert à la faute
+de contexte invalide (`faults.py:62`), comme le prescrit [MS-WSDS] §
+3.1.4.2.1.2 ; jusqu'à samba-adws 1.0.4, cette faute retombait sur l'action
+par défaut. Pour tout le reste, **écart assumé :** la valeur d'`a:Action`
+d'une faute compte peu pour le client tant que `RelatesTo` est correct, mais
+l'aligner rendrait les captures plus lisibles et le mapping vers les fautes
+déclarées plus direct.
 
 ## Le référencement d'objet : ResourceReference, InstanceId, ObjectReferenceProperty
 
@@ -8445,37 +8448,42 @@ Faits précis, tous vérifiables ligne à ligne :
   **aucune faute ne peut être produite sans `RelatesTo`**.
 
 Deux valeurs seulement sont employées pour `<s:Code><s:Value>` : `s:Sender`
-(constante `FaultBuilder.SENDER`, `classes/faults/faults.py:10`) et
-`s:Receiver` (`FaultBuilder.RECEIVER`, `faults.py:11`). Ce sont les codes
+(constante `FaultBuilder.SENDER`, `classes/faults/faults.py:16`) et
+`s:Receiver` (`FaultBuilder.RECEIVER`, `faults.py:17`). Ce sont les codes
 SOAP 1.2 standards : faute imputable à l'émetteur, ou au récepteur.
 
 > **Le sous-code est limité aux préfixes de `NS_DECL`.** Un sous-code SOAP
 > 1.2 est un QName : son préfixe doit être déclaré sur l'enveloppe. `ca:`
-> l'est (`soap_envelope.py:28`), donc `ca:SetPasswordFault` est valide. Mais
-> un futur `wsman:AccessDenied` produirait un préfixe **non lié**, `wsman`
-> n'est pas dans `NS_DECL`, donc un XML rejeté par le lecteur .NET. Câbler
-> `TypedFaults` demande donc de toucher aussi à `NS_DECL`, pas seulement
-> d'appeler la bonne fabrique.
+> l'est (`soap_envelope.py:28`), comme `wsen:` (`:25`), donc
+> `ca:SetPasswordFault` et `wsen:InvalidEnumerationContext` sont valides.
+> Mais un futur `wsman:AccessDenied` produirait un préfixe **non lié**,
+> `wsman` n'est pas dans `NS_DECL`, donc un XML rejeté par le lecteur .NET.
+> Câbler `TypedFaults` demande donc de toucher aussi à `NS_DECL`, pas
+> seulement d'appeler la bonne fabrique.
 
 ### Générateurs disponibles
 
-`FaultBuilder` (`classes/faults/faults.py:8`), quatre fabriques :
+`FaultBuilder` (`classes/faults/faults.py:14`), quatre fabriques :
 
 | Méthode | Code | Sous-code | Détail |
 |---|---|---|---|
 | `directory_error` | `s:Receiver` | aucun | `<da:Fault>` ShortError + LongError |
 | `access_denied` | `s:Sender` | aucun | aucun |
 | `custom_action_fault` | `s:Receiver` | `ca:{nom}` | `<{nom}>` du namespace CA |
-| `invalid_enumeration_context` | `s:Sender` | aucun | aucun |
+| `invalid_enumeration_context` | `s:Sender` | `wsen:InvalidEnumerationContext` | aucun |
 
-`custom_action_fault` (`faults.py:28-41`) est la seule qui change aussi
-l'action : elle passe `action=FAULT_NS`, soit
+`custom_action_fault` (`faults.py:40-52`) change aussi l'action : elle passe
+`action=FAULT_NS`, soit
 `http://schemas.microsoft.com/2008/1/ActiveDirectory/Data/fault`. C'est
 **exactement** l'`Action` déclarée par toutes les fautes de custom actions.
 Les douze noms de faute concernés se répartissent en six pour
 AccountManagement et cinq pour TopologyManagement, plus `GetVersionFault`.
+`invalid_enumeration_context` (`faults.py:58-63`) fait de même avec
+`http://schemas.xmlsoap.org/ws/2004/09/enumeration/fault`, l'`Action` que
+[MS-WSDS] § 3.1.4.2.1.2 donne à `wsen:InvalidEnumerationContext` ; jusqu'à
+samba-adws 1.0.4, elle n'avait ni sous-code ni action propre.
 
-Le sous-code `ca:{nom}` produit par `faults.py:40` est lui aussi correct :
+Le sous-code `ca:{nom}` produit par `faults.py:51` est lui aussi correct :
 toutes ces fautes portent `Namespace =
 "…/2008/1/ActiveDirectory/CustomActions"`, et WCF compose le sous-code SOAP
 1.2 à partir du couple (Namespace, Name).
@@ -8484,7 +8492,7 @@ toutes ces fautes portent `Namespace =
 > fautes par `GenerateCustomActionFaultMessage(…, receiverFault: false, …)`
 > , et `receiverFault: false` se traduit par
 > `FaultCode.CreateSenderFaultCode`, donc `<s:Value>s:Sender</s:Value>`. Ce
-> projet émet `cls.RECEIVER`, soit `s:Receiver` (`faults.py:39`). Le
+> projet émet `cls.RECEIVER`, soit `s:Receiver` (`faults.py:50`). Le
 > sous-code est le bon, le code principal ne l'est pas. Un client qui trie
 > ses erreurs entre « ma faute » et « faute du serveur » classera donc à
 > tort toute erreur d'action personnalisée du côté serveur.
@@ -8505,7 +8513,7 @@ Son détail reproduit la forme `CustomActionFault` de la référence :
 Les quatre membres correspondent aux propriétés `ArgumentError` , `Error`
 (`:42-53`), `DirectoryError` (`:55-66`) et `ShortError` (`:68-79`) de la
 classe abstraite `CustomActionFault`. L'ordre d'émission de
-`faults.py:32-35` (`ArgumentError`, `DirectoryError`, `Error`, `ShortError`)
+`faults.py:43-46` (`ArgumentError`, `DirectoryError`, `Error`, `ShortError`)
 est l'ordre alphabétique du sérialiseur par contrat de données : c'est le
 bon, bien qu'il ne soit pas l'ordre de déclaration en C#.
 
@@ -8634,8 +8642,9 @@ le suivant.
 | `SubscribeHandler` | `except Exception` | `directory_error(…, "SubscribeFault")` |
 | handlers d'actions CA | `except Exception` | `custom_action_fault(…, "{Op}Fault")` |
 | `GroupHandler._modify_member` | `except Exception` | `custom_action_fault(…, "{label}Fault")` |
-| `GetStatusHandler` / `RenewHandler` | contexte absent/expiré | `invalid_enumeration_context` |
-| `EnumerateHandler` / `PullHandler` / `ReleaseHandler` | `ADWSException` remontée | faute générique du dispatcher |
+| `PullHandler` / `GetStatusHandler` / `RenewHandler` | contexte absent, expiré ou terminé | `invalid_enumeration_context` |
+| `ReleaseHandler` | identifiant absent | `invalid_enumeration_context` |
+| `EnumerateHandler` | `ADWSException` remontée | faute générique du dispatcher |
 | `GetHandler` | `except Exception` | `build_soap_fault` générique |
 
 Dans tous les cas, le texte de l'exception Samba (typiquement `(68,
@@ -8730,9 +8739,9 @@ lignes suivantes désigne un symbole défini, correct, et jamais atteint :
 |---|---|---|
 | `ENV_NS_MAP` | `src/soap/namespaces.py:18-30` | aucun import |
 | `WSMAN_FAULT` | `src/soap/namespaces.py:14` | aucun import |
-| les 16 noms de faute | `src/faults/fault_codes.py:6-24` | aucun import |
+| 15 des 16 noms de faute | `src/faults/fault_codes.py:6-24` | aucun import (`WSEN_INVALID_CONTEXT` l'est, par `faults.py:4`) |
 | `TypedFaults` (5 fabriques) | `classes/faults/typed_faults.py` | jamais appelée |
-| `FaultBuilder.access_denied` | `classes/faults/faults.py:24-26` | jamais appelée |
+| `FaultBuilder.access_denied` | `classes/faults/faults.py:34-35` | jamais appelée |
 | 6 sous-classes d'`ADWSException` | `classes/faults/exceptions.py:13-35` | jamais levées |
 | `InstanceIndex` | `classes/directory/instance_index.py` | aucun handler consommateur |
 | `ADWSException.code` | `classes/faults/exceptions.py:10` | jamais renseigné |
@@ -10384,7 +10393,7 @@ Trois détails d'enveloppe conditionnent l'acceptation par le client
 
 | Message | Handler | Corps de réponse | Faute si contexte inconnu |
 |---|---|---|---|
-| `Renew` | `classes/handlers/renew.py` | `Expires` + `EnumerationContext` | `s:Sender`, texte `Invalid or expired…` |
+| `Renew` | `classes/handlers/renew.py` | `Expires` + `EnumerationContext` | `s:Sender`, sous-code `wsen:InvalidEnumerationContext`, texte `Invalid or expired…` |
 | `GetStatus` | `classes/handlers/get_status.py` | `Expires` seul | idem |
 | `Release` | `classes/handlers/release.py` | `<s:Body />` vide | aucune, `ReleaseResponse` normal ; `Invalid or expired…` si l'identifiant manque |
 
@@ -10392,7 +10401,7 @@ Trois détails d'enveloppe conditionnent l'acceptation par le client
 (`renew.py:19-21`) sans lire la durée demandée par le client. `GetStatus`
 renvoie l'expiration réelle stockée (`get_status.py:24`). Les deux emploient
 `FaultBuilder.invalid_enumeration_context`
-(`classes/faults/faults.py:43-48`). `Release` supprime l'entrée du
+(`classes/faults/faults.py:58-63`). `Release` supprime l'entrée du
 dictionnaire et répond même si le contexte n'existait plus
 (`release.py:27-34`, `enumeration_registry.py:60-65`).
 
@@ -10404,12 +10413,13 @@ que prévoit WS-Enumeration § 3.2 : une fois `EndOfSequence` renvoyé, le
 contexte est invalide, un `Pull` ultérieur DEVRAIT recevoir la faute
 `wsen:InvalidEnumerationContext` et NE DOIT PAS recevoir de `PullResponse`,
 et le client NE DEVRAIT PAS envoyer de `Release`. Un `Pull` sur ce contexte
-reçoit donc `Invalid or expired enumeration context`. Un `Release` reçoit un
-`ReleaseResponse` normal : la spécification laisse le serveur ignorer un
-`Release` sur un contexte invalide, et [MS-WSDS] § 3.1.4.5 ne définit aucune
-faute de contexte invalide pour `Release`. Un `EnumerateResponse` ne termine
-jamais une séquence : en version `2004/09`, il ne porte que `wsen:Expires`
-et `wsen:EnumerationContext` (WS-Enumeration § 3.1).
+reçoit donc la faute `wsen:InvalidEnumerationContext`, de texte `Invalid or
+expired enumeration context`. Un `Release` reçoit un `ReleaseResponse`
+normal : la spécification laisse le serveur ignorer un `Release` sur un
+contexte invalide, et [MS-WSDS] § 3.1.4.5 ne définit aucune faute de
+contexte invalide pour `Release`. Un `EnumerateResponse` ne termine jamais
+une séquence : en version `2004/09`, il ne porte que `wsen:Expires` et
+`wsen:EnumerationContext` (WS-Enumeration § 3.1).
 
 Un processus garde au plus `MAX_CONTEXTS` = 256 contextes
 (`enumeration_registry.py:15`). Avant d'en créer un, le registre retire tous
@@ -10850,23 +10860,27 @@ Trois familles de fautes coexistent :
 
 | Générateur | Fichier | `<s:Code><s:Value>` | Forme du `Detail` |
 |---|---|---|---|
-| `directory_error` | `classes/faults/faults.py:13-22` | `s:Receiver` | `<da:Fault>` + `ShortError`/`LongError` |
-| `access_denied` | `faults.py:24-26` | `s:Sender` | aucun |
-| `custom_action_fault` | `faults.py:28-41` | `s:Receiver` | `<{Nom}Fault>` à quatre champs |
-| `invalid_enumeration_context` | `faults.py:43-48` | `s:Sender` | aucun |
+| `directory_error` | `classes/faults/faults.py:22-30` | `s:Receiver` | `<da:Fault>` + `ShortError`/`LongError` |
+| `access_denied` | `faults.py:34-35` | `s:Sender` | aucun |
+| `custom_action_fault` | `faults.py:40-52` | `s:Receiver` | `<{Nom}Fault>` à quatre champs |
+| `invalid_enumeration_context` | `faults.py:58-63` | `s:Sender` | aucun |
 | `TypedFaults.*` | `classes/faults/typed_faults.py` | `s:Sender` sauf `directory` | `Code` + `Message` |
 
 Le `Detail` de `custom_action_fault` porte exactement quatre éléments dans
-l'espace `CustomActions` (`faults.py:30-37`) : `<ArgumentError
+l'espace `CustomActions` (`faults.py:41-48`) : `<ArgumentError
 xsi:nil="true">`, `<DirectoryError xsi:nil="true">`, `<Error>` et
-`<ShortError>`, les deux derniers recevant le même texte. C'est aussi le
-seul générateur à positionner à la fois un `<s:Subcode>` (`ca:{Nom}Fault`,
-`faults.py:40`) et une action de faute spécifique
-(`http://schemas.microsoft.com/2008/1/ActiveDirectory/Data/fault`,
-`src/soap/namespaces.py:13`) là où tous les autres retombent sur l'action
-générique `http://www.w3.org/2005/08/addressing/soap/fault`
-(`classes/soap/soap_envelope.py:18`). C'est ce que le module PowerShell
-attend pour les actions personnalisées.
+`<ShortError>`, les deux derniers recevant le même texte. C'est aussi l'un
+des deux générateurs à positionner à la fois un `<s:Subcode>`
+(`ca:{Nom}Fault`, `faults.py:51`) et une action de faute spécifique,
+`http://schemas.microsoft.com/2008/1/ActiveDirectory/Data/fault`,
+`src/soap/namespaces.py:13`. L'autre est `invalid_enumeration_context` :
+`wsen:InvalidEnumerationContext` et
+`http://schemas.xmlsoap.org/ws/2004/09/enumeration/fault` (`faults.py:62`,
+[MS-WSDS] § 3.1.4.2.1.2). La première forme est celle que le module
+PowerShell attend pour les actions personnalisées ; les autres générateurs
+retombent sur l'action générique
+`http://www.w3.org/2005/08/addressing/soap/fault`
+(`classes/soap/soap_envelope.py:18`).
 
 `TypedFaults` (`classes/faults/typed_faults.py:14-64`) offre cinq familles
 prêtes à l'emploi, adossées aux constantes de
@@ -12303,7 +12317,7 @@ DC=samdom,DC=example,DC=com, entry does not exist!')
 | 4 S | routage | — | `Delete` → `TransferHandler` | `src/handlers/handler_routing.py:38` |
 | 5 S | LDB | — | `db.delete(Dn(...))` → `LdbError` | `classes/handlers/delete.py:30` |
 | 6 S | handler | — | capture locale + `logger.exception` | `classes/handlers/delete.py:33-37` |
-| 7 S | faute | — | `directory_error(msgid, msg, code)` | `classes/faults/faults.py:13-22` |
+| 7 S | faute | — | `directory_error(msgid, msg, code)` | `classes/faults/faults.py:22-30` |
 | 8 S | SOAP | — | enveloppe + `RelatesTo` | `classes/soap/soap_envelope.py:46-59` |
 | 9 S | WCF | — | XML → records + `\x00` | `classes/handlers/dispatcher.py:45-50` |
 | 10 S→C | NMF | `0x06` | fault SOAP, 1224 o | `classes/server/message_phase.py:74` |
@@ -12317,7 +12331,7 @@ d'exception ; du point de vue de la couche NMF, l'échange est nominal.
 ### La faute complète
 
 Rendu littéral de `FaultBuilder.directory_error`
-(`classes/faults/faults.py:13-22`) passé dans `SoapEnvelope.fault`
+(`classes/faults/faults.py:22-30`) passé dans `SoapEnvelope.fault`
 (`classes/soap/soap_envelope.py:46-59`). Les déclarations de namespace de
 l'enveloppe sont abrégées ici : ce sont les onze de `NS_DECL`
 (`classes/soap/soap_envelope.py:23-30`), déjà listées au scénario 3.
@@ -12379,17 +12393,20 @@ Quatre familles coexistent, chacune avec son enveloppe de détail.
 
 | Constructeur | `s:Code` | Détail | Fichier |
 |---|---|---|---|
-| `directory_error` | `s:Receiver` | `da:Fault` / ShortError+LongError | `faults.py:13` |
-| `access_denied` | `s:Sender` | aucun | `faults.py:24` |
-| `custom_action_fault` | `s:Receiver` | `<{Nom}Fault>` + Subcode `ca:` | `faults.py:28` |
-| `invalid_enumeration_context` | `s:Sender` | aucun | `faults.py:43` |
+| `directory_error` | `s:Receiver` | `da:Fault` / ShortError+LongError | `faults.py:22` |
+| `access_denied` | `s:Sender` | aucun | `faults.py:34` |
+| `custom_action_fault` | `s:Receiver` | `<{Nom}Fault>` + Subcode `ca:` | `faults.py:40` |
+| `invalid_enumeration_context` | `s:Sender` | aucun ; Subcode `wsen:InvalidEnumerationContext` | `faults.py:58` |
 
-`custom_action_fault` est la seule à poser un `<s:Subcode>` et à changer
-l'action de faute pour `…/ActiveDirectory/Data/fault`
-(`classes/faults/faults.py:38-41`, `src/soap/namespaces.py:13`), c'est la
-forme attendue pour les actions personnalisées. Son détail contient quatre
-éléments : `ArgumentError` et `DirectoryError` en `xsi:nil="true"`, puis
-`Error` et `ShortError` (`classes/faults/faults.py:31-37`).
+`custom_action_fault` pose un `<s:Subcode>` et change l'action de faute pour
+`…/ActiveDirectory/Data/fault` (`classes/faults/faults.py:49-52`,
+`src/soap/namespaces.py:13`), c'est la forme attendue pour les actions
+personnalisées. `invalid_enumeration_context` fait de même avec
+`wsen:InvalidEnumerationContext` et `…/2004/09/enumeration/fault`
+(`faults.py:59-63`), comme le prescrit [MS-WSDS] § 3.1.4.2.1.2. Le détail de
+`custom_action_fault` contient quatre éléments : `ArgumentError` et
+`DirectoryError` en `xsi:nil="true"`, puis `Error` et `ShortError`
+(`classes/faults/faults.py:41-48`).
 
 `TypedFaults` fournit en parallèle cinq familles typées
 (`classes/faults/typed_faults.py:16-64`), toutes de forme
@@ -12409,14 +12426,15 @@ Deux constats s'imposent, tous deux vérifiables par simple recherche.
   `BaseHandler.typed_faults` (`classes/handlers/base.py:28`) et jamais
   déréférencée ailleurs. Toutes les fautes réellement émises passent par
   `FaultBuilder`.
-- **Les seize constantes de noms de `src/faults/fault_codes.py:6-24` ne sont
-  importées nulle part.** Seules les quatre constantes de namespace du haut
-  du fichier (`:1-4`) le sont, par `typed_faults.py:4-10`. Les noms
-  `CannotProcessFilter`, `EncodingLimit`, `FragmentDialectNotSupported`,
-  `SchemaValidationError`, `AccessDenied`, `DestinationUnreachable`,
-  `EndpointUnavailable`, `ActionNotSupportedFault`, `UnwillingToPerform`,
-  `InvalidRepresentation`, `InvalidEnumerationContext`, `TimedOut`,
-  `UnableToRenew`, `InvalidExpirationTime`,
+- **Une seule des seize constantes de noms de
+  `src/faults/fault_codes.py:6-24` est importée** : `WSEN_INVALID_CONTEXT`,
+  par `classes/faults/faults.py:4`, pour la faute de contexte invalide. Les
+  quatre constantes de namespace du haut du fichier (`:1-4`) le sont par
+  `typed_faults.py:4-10`. Les noms `CannotProcessFilter`, `EncodingLimit`,
+  `FragmentDialectNotSupported`, `SchemaValidationError`, `AccessDenied`,
+  `DestinationUnreachable`, `EndpointUnavailable`,
+  `ActionNotSupportedFault`, `UnwillingToPerform`, `InvalidRepresentation`,
+  `TimedOut`, `UnableToRenew`, `InvalidExpirationTime`,
   `FilterDialectRequestedUnavailable` et `EnumerationContextLimitExceeded`
   sont donc du vocabulaire déclaré, pas du vocabulaire émis.
 
