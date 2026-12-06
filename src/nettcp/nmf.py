@@ -3,11 +3,12 @@
 # Copyright 2016 Timo Schmid
 from __future__ import unicode_literals, print_function
 
-import os
 import struct
 import enum
 import logging
 from functools import partial
+
+from src.environment import whole_number
 
 __all__ = [
     'Record',
@@ -33,9 +34,13 @@ MAX_VARINT_BYTES = 5
 
 # Ceiling on any length a peer announces, in bytes. This decoder runs below the
 # server and cannot reach its configuration, so it reads the environment
-# itself; classes/server/config.py imports this value as its own default, so
-# the two cannot drift apart. tools/test/test_limits.py asserts they agree.
-MAX_MESSAGE_SIZE = int(os.environ.get('ADWS_MAX_MESSAGE_SIZE', 1024 * 1024))
+# itself, and is the only place that does: classes/server/server_config.py
+# takes this value, so the two cannot drift apart. tools/test/test_limits.py
+# asserts they agree. Below 64 KiB a GSSAPI frame of the size a Windows client
+# writes (0xFC30) would be refused; above 64 MiB the ceiling would let forty
+# unauthenticated peers hold gigabytes. A value outside stops the import.
+MAX_MESSAGE_SIZE_RANGE = (0x10000, 0x4000000)
+MAX_MESSAGE_SIZE = whole_number('ADWS_MAX_MESSAGE_SIZE', 1024 * 1024, MAX_MESSAGE_SIZE_RANGE)
 
 
 class MessageSizeExceeded(ValueError):

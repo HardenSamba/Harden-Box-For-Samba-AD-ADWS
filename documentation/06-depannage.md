@@ -477,9 +477,9 @@ is ignored by the client anyway (§ 6).
 If the client is hostile or broken, nothing to do: this is the control working.
 
 If a legitimate request is being refused, the request is genuinely larger than
-1 MB. That is unusual — the ceiling bounds the **request**, not the response, so a
+the ceiling, 1 MB by default. That is unusual — the ceiling bounds the **request**, not the response, so a
 large `Get-ADUser -Filter *` result is unaffected. A write of a very large
-attribute value can reach it. Raise the ceiling and restart:
+attribute value can reach it. Raise the ceiling, up to 67108864 (64 MiB), and restart:
 
 ```bash
 sudo sed -i 's/^ADWS_MAX_MESSAGE_SIZE=.*/ADWS_MAX_MESSAGE_SIZE=4194304/' /etc/hardensamba/samba-adws/samba-adws.conf

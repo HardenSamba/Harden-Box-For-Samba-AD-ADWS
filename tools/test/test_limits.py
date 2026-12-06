@@ -111,7 +111,7 @@ def test_a_read_within_the_ceiling_passes_through() -> None:
 
 
 def test_the_decoder_and_the_server_share_one_ceiling() -> None:
-    """Two places read ADWS_MAX_MESSAGE_SIZE; they must not drift apart."""
+    """The decoder reads ADWS_MAX_MESSAGE_SIZE; the server must take its value."""
     from classes.server.config import Config
 
     assert Config().server.max_message_size == nmf.MAX_MESSAGE_SIZE

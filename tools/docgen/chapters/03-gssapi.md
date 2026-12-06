@@ -697,7 +697,7 @@ Deux points d'ordre méritent d'être soulignés parce qu'ils sont contre-intuit
  produit une session (`connection.py:73`), `_serve` lève l'échéance et pose
  `ServerConfig.timeout` (`connection.py:76`, `deadline_socket.py:47-50`),
  300 secondes par défaut, réglable par `ADWS_IDLE_TIMEOUT`
- (`classes/server/server_config.py:34` et `:46`) : c'est le délai d'inactivité
+ (`classes/server/server_config.py:35` et `:48`) : c'est le délai d'inactivité
  d'une session authentifiée, le silence toléré entre deux cmdlets. À son
  expiration, le chemin `except socket_timeout` de `protocol.py:132-142` envoie
  l'`EndRecord` de clôture (`protocol.py:138`) et la connexion se termine ; le

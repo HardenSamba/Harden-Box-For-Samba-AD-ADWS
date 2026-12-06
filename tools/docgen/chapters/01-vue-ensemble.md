@@ -134,7 +134,7 @@ net.tcp://dc.samba.local:9389/ActiveDirectoryWebServices/Windows/Resource
 ## Ce que ce projet expose réellement : un endpoint unique de fait
 
 Le serveur Python n'implémente **aucun démultiplexage par endpoint**. Il ouvre
-une socket TCP unique sur `0.0.0.0:9389` (`classes/server/server_config.py:31-32`,
+une socket TCP unique sur `0.0.0.0:9389` (`classes/server/server_config.py:32-33`,
 `classes/server/server.py:21-29`) et traite chaque connexion de manière
 identique quel que soit l'URI demandé.
 
@@ -392,8 +392,8 @@ modèle de données `[MS-ADDM]`.
 
 Le serveur est un `socketserver.ForkingTCPServer` lié à
 `(config.server.host, config.server.port)`, par défaut `0.0.0.0:9389`
-(`classes/server/server_config.py:31-32`, surchargeable par `ADWS_HOST` et `ADWS_PORT`,
-`classes/server/server_config.py:42-43`). Le bind est **différé** (`bind_and_activate=False`)
+(`classes/server/server_config.py:32-33`, surchargeable par `ADWS_HOST` et `ADWS_PORT`,
+`classes/server/server_config.py:44-45`). Le bind est **différé** (`bind_and_activate=False`)
 afin de positionner `allow_reuse_address` **avant** l'appel à `server_bind`,
 faute de quoi un socket en `TIME_WAIT` fait échouer tout redémarrage avec
 `EADDRINUSE` (`classes/server/server.py:21-29`).
@@ -417,7 +417,7 @@ lui-même enveloppé dans un `SocketStream` (`src/nettcp/stream/socket.py:18`).
 > `identity.required` a produit une session (`classes/server/connection.py:73`),
 > `_serve` lève l'échéance et pose `ServerConfig.timeout`, 300 secondes par
 > défaut, réglable par `ADWS_IDLE_TIMEOUT` (`classes/server/connection.py:76`,
-> `classes/server/server_config.py:34`) : c'est le délai d'inactivité d'une
+> `classes/server/server_config.py:35`) : c'est le délai d'inactivité d'une
 > session authentifiée, le silence toléré entre deux messages, donc entre deux
 > cmdlets.
 >
@@ -1149,14 +1149,17 @@ Les valeurs de la colonne Microsoft sont les réglages par défaut du service
 Windows.
 
 Côté projet, deux réglages viennent du fichier de configuration et sont
-vérifiés au démarrage (`classes/server/server_config.py:40-61`) :
+vérifiés au démarrage (`classes/server/server_config.py:42-49`, `src/environment.py:11-18`) :
 `ADWS_IDLE_TIMEOUT`, le délai d'inactivité d'une session authentifiée
 (`ServerConfig.timeout`, 300 s par défaut, de 1 à 86 400 ; posé en
 `classes/server/connection.py:76`), et `ADWS_MAX_CONNECTIONS`, le nombre de
 connexions servies en même temps (`ServerConfig.max_connections`, 40 par défaut,
 de 1 à 1000 ; appliqué à `socketserver.ForkingMixIn.max_children` en
-`classes/server/server.py:27`). Une valeur hors de ces bornes arrête le service
-au démarrage, avec le nom de la variable. Jusqu'à la version 1.0.4,
+`classes/server/server.py:27`). `ADWS_PORT` (de 1 à 65 535) et
+`ADWS_MAX_MESSAGE_SIZE` (de 64 Kio à 64 Mio, lu par `src/nettcp/nmf.py` à
+l'import) passent par la même vérification. Une valeur hors de ces bornes
+arrête le service au démarrage, avec le nom de la variable. Jusqu'à la
+version 1.0.4,
 `ServerConfig.max_connections` valait 128 mais n'était lu nulle part, et le
 plafond effectif était le 40 par défaut de `socketserver` ; le défaut reste 40
 pour qu'une installation qui ne règle rien ne forke pas davantage qu'avant. Le

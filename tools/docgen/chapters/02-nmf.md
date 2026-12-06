@@ -922,7 +922,7 @@ Trois délais s'appliquent à la socket de la connexion, tous réglés par le
  (`classes/server/connection.py:73`), `_serve` lève l'échéance et pose
  `self.config.server.timeout` (`classes/server/connection.py:76`), soit
  `ServerConfig.timeout`, 300 secondes par défaut, réglable de 1 à 86 400 par
- `ADWS_IDLE_TIMEOUT` (`classes/server/server_config.py:34` et `:46`) : c'est le
+ `ADWS_IDLE_TIMEOUT` (`classes/server/server_config.py:35` et `:48`) : c'est le
  délai d'inactivité d'une session authentifiée.
 
 Ces délais sont effectivement appliqués : `SocketStream.read` appelle

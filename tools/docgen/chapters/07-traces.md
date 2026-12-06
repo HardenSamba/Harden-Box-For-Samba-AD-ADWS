@@ -415,7 +415,7 @@ retiré. Les délais effectifs sont ceux que règle le `DeadlineSocket` posé pa
 10 secondes par lecture (`HANDSHAKE_TIMEOUT`, `:20`) et 30 secondes en tout
 depuis la connexion (`HANDSHAKE_DEADLINE`, `:26`, étape 3) ; puis
 `ServerConfig.timeout`, 300 secondes par défaut (`ADWS_IDLE_TIMEOUT`), dès que
-la session existe (`:76`, `classes/server/server_config.py:34`, étape 11 bis) —
+la session existe (`:76`, `classes/server/server_config.py:35`, étape 11 bis) —
 le silence toléré entre deux cmdlets. `SocketStream.read` lit par
 `self._socket.recv` (`src/nettcp/stream/socket.py:25` et `:28`), donc par le
 `DeadlineSocket`, qui pose le délai avant chaque lecture
@@ -1561,8 +1561,8 @@ par trois variables d'environnement, lues à la construction :
 |---|---|---|---|
 | `ADWS_LOG_FILE` | `adws.log` | chemin du fichier | `config.py:22` |
 | `ADWS_LOG_LEVEL` | `INFO` | niveau du logger `adws` | `config.py:23-24` |
-| `ADWS_HOST` | `0.0.0.0` | interface d'écoute | `server_config.py:42` |
-| `ADWS_PORT` | `9389` | port d'écoute | `server_config.py:43` |
+| `ADWS_HOST` | `0.0.0.0` | interface d'écoute | `server_config.py:44` |
+| `ADWS_PORT` | `9389` | port d'écoute | `server_config.py:45` |
 
 Le service systemd les fixe via `/etc/default/samba-adws`
 (`tools/installation/install.sh:81-87`) : `ADWS_LOG_FILE=/var/log/samba-adws/adws.log`
