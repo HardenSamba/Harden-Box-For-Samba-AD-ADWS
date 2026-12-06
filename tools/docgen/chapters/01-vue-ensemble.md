@@ -344,15 +344,17 @@ via `$PSDefaultParameterValues`, cf. `README.md`), et utiliser **ADUC**
  n'exige nulle part `Mode = DUPLEX` ni `Encoding = 8`. Il y a en revanche une
  validation **syntaxique** involontaire, héritée de la coercition en énumération
  (`as_enum('B', Mode)` et `as_enum('B', KnownEncoding)`,
- `src/nettcp/nmf.py:306-325`) : une valeur hors énumération lève un `ValueError`
+ `src/nettcp/nmf.py:332-351`) : une valeur hors énumération lève un `ValueError`
  et la connexion se ferme. Un client annonçant `Mode = SIMPLEX (3)` serait donc
  accepté sans broncher, alors qu'un `Encoding = 0` serait rejeté.
 - Aucune négociation de dictionnaire dynamique `[MS-NBFSE]` : la réponse est
  systématiquement préfixée d'un octet `0x00`, soit « dictionnaire de session de
  taille nulle » (`classes/handlers/dispatcher.py:49`).
 - Aucun endpoint `mex` ni `UserName/`.
-- Aucune application des quotas `[MS-ADDM]` ni des limites de configuration
- du service Microsoft (voir le tableau de comparaison plus loin).
+- Application partielle seulement des quotas `[MS-ADDM]` et des limites de
+ configuration du service Microsoft : la taille des messages, les délais et le
+ nombre de connexions sont bornés, le reste non (voir le tableau de comparaison
+ plus loin).
 
 # Anatomie complète d'une session : les cinq phases
 
@@ -483,7 +485,7 @@ embarqué dans le dépôt (`src/nettcp/stream/nmf.py:19-27`) émet exactement :
 > n'a de sens qu'avec `BINARY_DICT = 8`.
 
 Reconstitution octet par octet, dérivée des définitions de records
-(`src/nettcp/nmf.py:298-333`) et du client de référence
+(`src/nettcp/nmf.py:324-359`) et du client de référence
 (`src/nettcp/stream/nmf.py:20-31`). L'exemple prend l'URL
 `net.tcp://dc.samba.local:9389/ActiveDirectoryWebServices/Windows/Resource`,
 longue de **73 caractères**, soit `0x49` :
@@ -500,9 +502,9 @@ Les longueurs sont des `varint` à bit de continuation : tant qu'elles restent
 sous `0x80` elles tiennent sur un seul octet, ce qui est le cas ici (73 et 21).
 Au-delà de 127 caractères d'URL, le `ViaRecord` porte deux octets de longueur.
 
-L'énumération `KnownEncoding` de `src/nettcp/nmf.py:178-184` liste
+L'énumération `KnownEncoding` de `src/nettcp/nmf.py:204-210` liste
 `UTF8=3, UTF16=4, UNICODE_LITTL_ENDIAN=5, MTOM=6, BINARY=7, BINARY_DICT=8`,
-et `Mode` (`src/nettcp/nmf.py:187-191`)
+et `Mode` (`src/nettcp/nmf.py:213-217`)
 `SINGLETON_UNSIZED=1, DUPLEX=2, SIMPLEX=3, SINGLETON_SIZED=4`.
 
 > **Précision de parité.** La table d'encodages de `[MS-NMF]` couvre aussi les
@@ -510,7 +512,7 @@ et `Mode` (`src/nettcp/nmf.py:187-191`)
 > little-endian). L'énumération vendorée ne déclare **que la moitié SOAP 1.2**
 > (`0x03` à `0x08`). Conséquence directe et vérifiable : un client annonçant un
 > encodage SOAP 1.1 ferait échouer la coercition `as_enum('B', KnownEncoding)`
-> (`src/nettcp/nmf.py:153-170`, `321-325`) sur un `ValueError`, capté par le
+> (`src/nettcp/nmf.py:179-196`, `321-325`) sur un `ValueError`, capté par le
 > `except Exception` de `classes/server/protocol.py:71` — connexion fermée sans
 > réponse. Le module `ActiveDirectory` n'emprunte jamais ce chemin : il parle
 > SOAP 1.2 binaire avec dictionnaire.
@@ -548,7 +550,7 @@ Tout autre code produit un avertissement et un `return False`
 réponse** (`classes/server/connection.py:67-69`). Notons que le code `0x04`
 (`ExtensibleEncodingRecord` de `[MS-NMF]`) n'est **pas déclaré** dans
 `src/nettcp/nmf.py` : son arrivée lèverait un `KeyError` dans
-`Record.parse_stream` (`src/nettcp/nmf.py:262`), capté par le `except Exception`
+`Record.parse_stream` (`src/nettcp/nmf.py:288`), capté par le `except Exception`
 de `classes/server/protocol.py:71` — même issue, connexion fermée.
 
 ## Phase 3 — Upgrade de sécurité GSSAPI/SPNEGO
@@ -563,7 +565,7 @@ cryptographie à `samba.gensec`.
 Le déroulé exact, ancré dans le code :
 
 - **1.** Le serveur émet `UpgradeResponseRecord` (`0x0A`, un octet nu — la classe
- n'a aucun champ, `src/nettcp/nmf.py:336-337`) via
+ n'a aucun champ, `src/nettcp/nmf.py:362-363`) via
  `classes/server/protocol.py:107`.
 - **2.** Il remplace son flux par un `GENSECStream`
  (`classes/server/protocol.py:111`), qui enveloppe lui-même un `NegotiateStream`
@@ -644,22 +646,23 @@ Trois points de vigilance opérationnels :
  directement les secrets Samba (`documentation/03-protocole.md` renvoie à
  `/var/lib/samba/private/secrets.tdb`).
 
-> **Divergence majeure, vérifiée dans le code.** L'identité Kerberos négociée
-> **n'est pas propagée à l'annuaire**. `classes/server/connection.py:56` construit
-> `session_info = system_session` et le passe au dispatcher ; `SambaDB` ouvre
+> **L'identité négociée est propagée à l'annuaire.** Après la négociation,
+> `_serve` demande au contexte gensec la session du principal authentifié
+> (`classes/server/connection.py:73`, `classes/server/identity.py:39-50`, par
+> `GENSECStream.session_info()`, `src/nettcp/stream/gssapi.py:118-122`) et la
+> passe au dispatcher (`classes/server/connection.py:77`) ; `SambaDB` ouvre
 > ensuite `SamDB(lp=lp, session_info=self.session_info)`
-> (`classes/directory/samba_db.py:26`). Le repli est doublé : si aucun
-> `session_info` n'est transmis, `SambaDB.__init__` en fabrique un lui-même par
-> `session_info or system_session` (`classes/directory/samba_db.py:15`).
-> Aucune interrogation du contexte gensec pour en extraire une identité
-> n'existe dans le dépôt : `GENSECStream` n'expose d'ailleurs que `client_ctx`,
-> jamais le `session_info` que `samba.gensec` sait produire. Autrement dit :
-> la poignée de main Kerberos joue le rôle de **portier** (seul un principal
-> disposant d'un ticket valide pour le SPN du DC peut ouvrir une session), mais
-> les opérations d'annuaire s'exécutent ensuite avec la **session système**, donc
-> sans application des ACL AD de l'appelant. C'est un écart par rapport au
-> comportement de l'ADWS Microsoft, qui associe chaque connexion LDAP du pool à
-> un jeu d'identifiants client (paramètre `MaxConnectionsPerUser`).
+> (`classes/directory/samba_db.py:48`). Sans session, la connexion est refusée,
+> et `SambaDB` refuse d'ouvrir l'annuaire (`classes/directory/samba_db.py:40-45`) :
+> il n'existe plus de repli vers la session système, qui était la règle avant
+> le ticket #8. La poignée de main Kerberos ne joue donc plus seulement le rôle
+> de **portier** : les écritures sont jugées par les ACL AD de l'appelant, comme
+> en LDAP. Reste un écart, suivi par le ticket #17 : Samba filtre les lectures
+> attribut par attribut (`acl_read`) dans son frontal LDAP et non sur une
+> `SamDB` ouverte localement, si bien qu'une lecture, exécutée sous l'identité
+> de l'appelant, peut rendre des attributs que ses ACL masqueraient en LDAP.
+> L'ADWS Microsoft, lui, associe chaque connexion LDAP de son pool à un jeu
+> d'identifiants client (paramètre `MaxConnectionsPerUser`).
 
 ## Phase 4 — Messages applicatifs scellés
 
@@ -709,18 +712,18 @@ lui donne (`src/nettcp/stream/gssapi.py:144-152`). En réception,
 `nmf.Record.parse_stream(self.stream)` commence par `stream.read(1)` pour lire
 le code : cet appel traverse `GENSECStream.read`, qui déchiffre une trame NNS
 entière avant de rendre le premier octet (`src/nettcp/stream/gssapi.py:154-170`,
-`src/nettcp/nmf.py:256-260`).
+`src/nettcp/nmf.py:282-286`).
 
 Le `varint` suit l'encodage `[MS-NMF]` à bit de continuation
-(`src/nettcp/nmf.py:43-57` pour la lecture en flux, `78-100` pour l'écriture,
+(`src/nettcp/nmf.py:63-77` pour la lecture en flux, `78-100` pour l'écriture,
 jusqu'à 5 octets — soit 28 bits utiles). Le champ `Payload` est ensuite lu brut
-sur `Size` octets (`src/nettcp/nmf.py:348-353`).
+sur `Size` octets (`src/nettcp/nmf.py:374-379`).
 
 Le premier octet de la charge utile est le **préfixe de dictionnaire de session**.
 En émission, le dispatcher écrit `b"\x00" + encoded`
 (`classes/handlers/dispatcher.py:49`) : dictionnaire dynamique vide. En
 réception, `payload_to_xml` appelle `build_dictionary`
-(`src/nettcp/nmf.py:363-373`, `src/nettcp/protocol2xml.py:30-48`), qui lit un
+(`src/nettcp/nmf.py:389-399`, `src/nettcp/protocol2xml.py:30-48`), qui lit un
 `MultiByteInt31` de taille puis autant d'octets de chaînes UTF-8, indexées de 2
 en 2 à partir de 1. C'est la confirmation que l'encodage négocié est bien
 `KnownEncoding = 8` et non `7`.
@@ -798,7 +801,7 @@ porte le `DeadlineSocket`), il aurait coupé toute session restée muette plus d
 
 **Fermeture non propre.** Si le client coupe la socket sans `EndRecord`,
 `SocketStream.read(1)` retourne `b''` et l'assertion
-`assert len(data) == s` de `src/nettcp/nmf.py:259` lève une `AssertionError`.
+`assert len(data) == s` de `src/nettcp/nmf.py:285` lève une `AssertionError`.
 Celle-ci n'est ni un `socket.timeout` ni un `EOFError` : elle tombe dans le
 `except Exception` global de `classes/server/protocol.py:194-196`, journalisée
 en `[MESSAGES]... Error:` avec la trace, puis `handle_messages` retourne `False`
@@ -1090,7 +1093,7 @@ Elle ne mène **pas** à l'état MESSAGES : `handle_preamble` renvoie `True`, et
 l'état MESSAGES, et elle passe par la négociation GSSAPI.
 
 Le tableau ci-dessous récapitule les treize codes de `[MS-NMF]` et leur sort
-exact dans ce serveur. `register_types` (`src/nettcp/nmf.py:394-406`)
+exact dans ce serveur. `register_types` (`src/nettcp/nmf.py:420-432`)
 enregistre par introspection **toutes** les sous-classes de `Record` du module :
 un code défini est donc toujours *analysable*, même s'il n'est jamais *accepté*
 par la machine d'états.
@@ -1112,7 +1115,7 @@ par la machine d'états.
 | `0x0C` | `PreambleEndRecord` | oui | Reçu (généralement scellé) |
 
 Le cas de `0x04` mérite d'être distingué : `Record.parse_stream` résout la
-classe par `rec = cls._records[code]` (`src/nettcp/nmf.py:262`). Un code absent
+classe par `rec = cls._records[code]` (`src/nettcp/nmf.py:288`). Un code absent
 du registre lève un `KeyError`, pas un avertissement propre. La différence est
 visible dans les journaux : un code **connu mais inattendu** produit
 `... Unexpected record code: 0x05`, tandis qu'un code **inconnu** produit une
@@ -1128,7 +1131,7 @@ le message Windows « Le site distant a fermé le flux de transport »
 
 | Paramètre | ADWS Microsoft | Ce projet |
 |---|---|---|
-| `MaxReceivedMessageSize` | 1 048 576 octets | Non implémenté |
+| `MaxReceivedMessageSize` | 1 048 576 octets | 1 048 576 octets par défaut (`ADWS_MAX_MESSAGE_SIZE`) |
 | `MaxStringContentLength` | 32 768 | Non implémenté |
 | `MaxArrayLength` | 16 384 | Non implémenté |
 | `MaxDepth` (lecteur XML) | 10 | Non implémenté |
@@ -1314,7 +1317,7 @@ démontré dans la section correspondante.
 
 | Écart | Ancrage | Effet observable |
 |---|---|---|
-| Identité Kerberos non propagée au `SamDB` | `connection.py:56` | ACL AD non appliquées |
+| Lectures non filtrées par attribut (#17) | `samba_db.py:48` | ACL de lecture non appliquées |
 | Aucun `EndRecord` en retour du client | `protocol.py:183-186` | DUPLEX incomplet |
 | `GroupHandler` inatteignable (clé `Groups`) | `handler_routing.py:57` | Code mort |
 | `Server = 1.0.0` vs `v1.1` Microsoft | `get_version.py:9` | Version incohérente |

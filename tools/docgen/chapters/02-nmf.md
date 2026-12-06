@@ -82,7 +82,7 @@ qui a servi le `Enumerate` (cf. `documentation/03-protocole.md`, section
 > souverain ne traite correctement que ce mode.
 
 Dans l'implémentation, l'énumération `Mode` est déclarée en
-`src/nettcp/nmf.py:187-191` avec les quatre valeurs. Le client de debug fixe
+`src/nettcp/nmf.py:213-217` avec les quatre valeurs. Le client de debug fixe
 `ModeRecord(Mode=2)` en dur (`src/nettcp/stream/nmf.py:22`). Côté serveur,
 `ProtocolHandler.handle_preamble` journalise la réception du `ModeRecord`
 (`classes/server/protocol.py:47-48`) mais **ne vérifie pas** la valeur : une
@@ -165,7 +165,7 @@ pour ADWS, dont les messages sont plafonnés bien plus bas.
 ## Exemples chiffrés, vérifiés contre le code du dépôt
 
 Les valeurs ci-dessous ont été produites en exécutant `varint_encode`
-(`src/nettcp/nmf.py:78`) et `varint.stream` (`src/nettcp/nmf.py:60`) du dépôt.
+(`src/nettcp/nmf.py:104`) et `varint.stream` (`src/nettcp/nmf.py:80`) du dépôt.
 Elles ne sont pas reconstituées à la main.
 
 | Valeur | Encodage | Octets | Remarque |
@@ -196,24 +196,27 @@ deuxième octet `0xFF` → bits 7-13 = `0x7F`, continuation ; troisième octet
 
 ## Écarts de l'implémentation Python
 
-Le décodeur du dépôt s'écarte de la spécification sur trois points, tous
-vérifiés par exécution.
+Le décodeur du dépôt s'écarte de la spécification sur deux points, tous deux
+vérifiés par exécution ; un troisième, l'absence de borne, a été corrigé.
 
-**Aucune borne sur le nombre d'octets.** `varint_stream`
-(`src/nettcp/nmf.py:60-73`) boucle sur `while True` et ne sort que sur un octet
-nul ou un octet sans bit de continuation. Un varint de sept octets est accepté
-sans broncher : l'entrée `80 80 80 80 80 80 01` est décodée en
-`0x40000000000`, très au-delà du plafond de cinq octets de la spécification.
-Comparativement, le décodeur de la couche WCF, `MultiByteInt31.parse`
-(`src/wcf/datatypes.py:20-31`), borne explicitement sa boucle par `range(5)`
-(ligne 23) et traite l'octet manquant comme une fin de flux. Cette
-absence de borne côté NMF est un vecteur de déni de service : un pair
-malveillant qui émet un flux continu d'octets `0x80` fait diverger l'entier
-Python — de taille arbitraire — jusqu'à épuisement mémoire du processus fils.
-C'est un point de durcissement à traiter en phase 5.
+**Une borne sur le nombre d'octets et sur la valeur.** `varint_stream`
+(`src/nettcp/nmf.py:80-99`) refuse un varint de plus de cinq octets, le plafond
+de la spécification (`MAX_VARINT_BYTES`, `:33`), et toute longueur annoncée
+au-delà de `MAX_MESSAGE_SIZE` (`:96-98`), en levant `MessageSizeExceeded`
+(`:46-47`) avant de lire le moindre octet de plus. Le plafond vaut 1 Mio par
+défaut, le `MaxReceivedMessageSize` de l'ADWS Microsoft, et se règle par
+`ADWS_MAX_MESSAGE_SIZE`, de 64 Kio à 64 Mio (`:42-43`). La connexion est alors
+fermée avec une ligne `[LIMIT]` au journal (`classes/server/connection.py:41-42`),
+sans `FaultRecord`. Avant cette borne, `varint_stream` bouclait sur
+`while True` : l'entrée `80 80 80 80 80 80 01` était décodée en `0x40000000000`,
+et un pair qui émettait un flux continu d'octets `0x80` faisait grossir l'entier
+Python jusqu'à épuisement mémoire du processus fils. Le décodeur de la couche
+WCF, `MultiByteInt31.parse` (`src/wcf/datatypes.py:20-31`), bornait déjà sa
+boucle par `range(5)` (ligne 23) et traite l'octet manquant comme une fin de
+flux.
 
 **L'octet nul termine le varint.** Les deux décodeurs contiennent
-`if not d: break` (`src/nettcp/nmf.py:50-51` et `:65-66`), ce qui interrompt la
+`if not d: break` (`src/nettcp/nmf.py:70-71` et `:88-89`), ce qui interrompt la
 lecture sur un `0x00` sans l'accumuler. Conséquence : la séquence `80 00`,
 malformée au sens de la grammaire ABNF (le dernier octet doit être `%x01-7F`),
 est décodée en `0` au lieu d'être rejetée. Cette tolérance est empruntée à
@@ -221,7 +224,7 @@ l'implémentation d'origine ; elle n'a pas d'effet observé avec un client Windo
 conforme, mais elle relâche la validation.
 
 **Troncature silencieuse à l'encodage au-delà de 2^35.** `varint_encode`
-(`src/nettcp/nmf.py:78-100`) ne comporte que cinq branches ; la dernière émet
+(`src/nettcp/nmf.py:104-126`) ne comporte que cinq branches ; la dernière émet
 `(val >> 28) & 0x7f` comme cinquième octet. La valeur `0x7FFFFFFFF` (2^35 − 1)
 fait encore l'aller-retour correctement ; `0x800000000` est encodée en
 `80 80 80 80 00` et se relit en `0`. Aucune exception n'est levée. Comme les
@@ -236,8 +239,8 @@ d'ordre d'octets, pas d'échappement ; la grammaire ABNF n'admet que des
 séquences UTF-8 valides.
 
 Trois records du dépôt portent une chaîne — `ViaRecord`
-(`src/nettcp/nmf.py:313-318`), `UpgradeRequestRecord` (`:328-333`) et
-`FaultRecord` (`:379-384`). Le `ExtensibleEncodingRecord` en porte une
+(`src/nettcp/nmf.py:339-344`), `UpgradeRequestRecord` (`:354-359`) et
+`FaultRecord` (`:405-410`). Le `ExtensibleEncodingRecord` en porte une
 également selon la spécification, mais il n'est pas implémenté ici.
 
 L'implémentation matérialise ce couple longueur/valeur par une liste `fields`
@@ -252,11 +255,11 @@ class ViaRecord(Record):
     ]
 ```
 
-L'auxiliaire `pt` (`src/nettcp/nmf.py:34-40`) est un `functools.partial` enrichi
+L'auxiliaire `pt` (`src/nettcp/nmf.py:54-60`) est un `functools.partial` enrichi
 qui propage les attributs `encode` et `stream` du décodeur, de sorte que le
-lecteur générique `Record.parse_stream` (`src/nettcp/nmf.py:255-273`) sache
+lecteur générique `Record.parse_stream` (`src/nettcp/nmf.py:281-299`) sache
 appeler `utf8_stream('ViaLength', obj, stream)` et lire exactement `ViaLength`
-octets (`src/nettcp/nmf.py:111-113`).
+octets (`src/nettcp/nmf.py:137-139`).
 
 > **Attention — longueur en octets, pas en caractères.** Le constructeur
 > `ViaRecord(ViaLength=len(self.url), Via=self.url)`
@@ -297,37 +300,37 @@ Correspondance avec le code du dépôt :
 
 | Octet | Classe Python | Fichier et ligne | Émis par le serveur |
 |---|---|---|---|
-| `0x00` | `VersionRecord` | `src/nettcp/nmf.py:298` | non |
-| `0x01` | `ModeRecord` | `src/nettcp/nmf.py:306` | non |
-| `0x02` | `ViaRecord` | `src/nettcp/nmf.py:313` | non |
-| `0x03` | `KnownEncodingRecord` | `src/nettcp/nmf.py:321` | non |
+| `0x00` | `VersionRecord` | `src/nettcp/nmf.py:324` | non |
+| `0x01` | `ModeRecord` | `src/nettcp/nmf.py:332` | non |
+| `0x02` | `ViaRecord` | `src/nettcp/nmf.py:339` | non |
+| `0x03` | `KnownEncodingRecord` | `src/nettcp/nmf.py:347` | non |
 | `0x04` | *absente* | — | non |
-| `0x05` | `UnsizedEnvelopedMessageRecord` | `src/nettcp/nmf.py:387` | non |
-| `0x06` | `SizedEnvelopedMessageRecord` | `src/nettcp/nmf.py:348` | oui |
-| `0x07` | `EndRecord` | `src/nettcp/nmf.py:375` | oui |
-| `0x08` | `FaultRecord` | `src/nettcp/nmf.py:379` | non |
-| `0x09` | `UpgradeRequestRecord` | `src/nettcp/nmf.py:328` | non |
-| `0x0A` | `UpgradeResponseRecord` | `src/nettcp/nmf.py:336` | oui |
-| `0x0B` | `PreambleAckRecord` | `src/nettcp/nmf.py:344` | oui |
-| `0x0C` | `PreambleEndRecord` | `src/nettcp/nmf.py:340` | non |
+| `0x05` | `UnsizedEnvelopedMessageRecord` | `src/nettcp/nmf.py:413` | non |
+| `0x06` | `SizedEnvelopedMessageRecord` | `src/nettcp/nmf.py:374` | oui |
+| `0x07` | `EndRecord` | `src/nettcp/nmf.py:401` | oui |
+| `0x08` | `FaultRecord` | `src/nettcp/nmf.py:405` | non |
+| `0x09` | `UpgradeRequestRecord` | `src/nettcp/nmf.py:354` | non |
+| `0x0A` | `UpgradeResponseRecord` | `src/nettcp/nmf.py:362` | oui |
+| `0x0B` | `PreambleAckRecord` | `src/nettcp/nmf.py:370` | oui |
+| `0x0C` | `PreambleEndRecord` | `src/nettcp/nmf.py:366` | non |
 
 Les noms des classes d'enveloppe diffèrent de ceux de la spécification
 (`SizedEnvelopedMessageRecord` pour *Sized Envelope Record*) : c'est un héritage
 de la bibliothèque vendorisée d'origine, conservé tel quel pour ne pas casser
 les imports. Ces deux noms figurent d'ailleurs dans le `__all__` du module
-(`src/nettcp/nmf.py:11-25`), qui expose onze classes de record — `FaultRecord`
+(`src/nettcp/nmf.py:13-27`), qui expose onze classes de record — `FaultRecord`
 n'y est pas listé, ce qui est cohérent avec le fait qu'il ne soit jamais
 utilisé.
 
 L'enregistrement des types se fait par introspection : `register_types`
-(`src/nettcp/nmf.py:394-406`) parcourt les classes du module et appelle
+(`src/nettcp/nmf.py:420-432`) parcourt les classes du module et appelle
 `Record.register` pour chaque sous-classe de `Record`. Un contrôle exécuté sur
 le dépôt donne la liste effective des codes enregistrés :
 `0, 1, 2, 3, 5, 6, 7, 8, 9, 10, 11, 12`. **Le code `0x04` est absent** : la
 classe `ExtensibleEncodingRecord` n'existe pas dans ce projet. Un client qui
 annoncerait un encodage extensible (une chaîne de type MIME au lieu d'un octet
 connu) provoquerait un `KeyError` dans `Record.parse_stream`
-(`src/nettcp/nmf.py:262`) et la fermeture immédiate de la connexion. Ce n'est
+(`src/nettcp/nmf.py:288`) et la fermeture immédiate de la connexion. Ce n'est
 pas un problème pratique — le client PowerShell utilise toujours le
 `KnownEncodingRecord` — mais c'est un écart formel avec la règle ABNF
 `EncodingRecord = KnownEncodingRecord / ExtensibleEncodingRecord`.
@@ -344,7 +347,7 @@ plans de versionnement cohabitent et ne doivent jamais être confondus :
 
 | Plan | Valeur | Ancrage |
 |---|---|---|
-| Cadrage NMF | major 1, minor 0 | `src/nettcp/nmf.py:298-303` |
+| Cadrage NMF | major 1, minor 0 | `src/nettcp/nmf.py:324-329` |
 | Handshake NNS | major 1, minor 0 | `src/nettcp/stream/negotiate.py:53-54` |
 | Service ADWS (Microsoft) | 1.1 | Service ADWS Microsoft |
 | Service ADWS (ce projet) | Server 1.0.0, Protocol 1.1 | `classes/handlers/get_version.py:9-10` |
@@ -375,10 +378,10 @@ n'émet donc jamais le fault `UnsupportedVersion`.
 | `0x07` | 1.2 | binaire [MS-NBFS] | `BINARY` |
 | `0x08` | 1.2 | binaire + dictionnaire in-band [MS-NBFSE] | `BINARY_DICT` |
 
-L'énumération Python correspondante est en `src/nettcp/nmf.py:178-184`. Elle ne
+L'énumération Python correspondante est en `src/nettcp/nmf.py:204-210`. Elle ne
 déclare **que** les valeurs 3 à 8 ; les trois encodages SOAP 1.1 sont absents.
 Comme le champ est décodé par `as_enum('B', KnownEncoding)`
-(`src/nettcp/nmf.py:153-170`), une valeur hors énumération lève un `ValueError`
+(`src/nettcp/nmf.py:179-196`), une valeur hors énumération lève un `ValueError`
 lors de la construction du membre, exception qui remonte jusqu'au
 `except Exception` de `handle_preamble` (`classes/server/protocol.py:71`) et
 provoque la fermeture de la connexion sans réponse. Autrement dit, **ce serveur
@@ -406,7 +409,7 @@ pas avec l'encodage `0x07`.
 `UpgradeResponseRecord` (`0x0A`), `PreambleAckRecord` (`0x0B`),
 `PreambleEndRecord` (`0x0C`) et `EndRecord` (`0x07`) se réduisent à leur octet
 de type. Dans le code, cela se traduit par une classe sans attribut `fields`,
-qui hérite donc de `Record.fields = []` (`src/nettcp/nmf.py:222`). Leur méthode
+qui hérite donc de `Record.fields = []` (`src/nettcp/nmf.py:248`). Leur méthode
 `to_bytes` produit un unique octet, ce qui explique la comparaison directe
 `if d != UpgradeResponseRecord.to_bytes` du client de debug
 (`src/nettcp/stream/nmf.py:34`).
@@ -443,9 +446,9 @@ ressemble donc à
 > pu être corroborés ici, et ils ne sont volontairement pas repris.
 
 > **État de cette implémentation :** la classe `FaultRecord`
-> (`src/nettcp/nmf.py:379-384`) sait *décoder* un fault entrant, mais aucun
+> (`src/nettcp/nmf.py:405-410`) sait *décoder* un fault entrant, mais aucun
 > point du dépôt ne l'instancie. Une recherche exhaustive sur `FaultRecord` dans
-> les sources Python ne remonte que sa déclaration (`src/nettcp/nmf.py:379`).
+> les sources Python ne remonte que sa déclaration (`src/nettcp/nmf.py:405`).
 > **Aucune des chaînes ci-dessus n'est connue, produite ni consommée par le
 > serveur souverain.** Elles sont documentées ici parce qu'elles peuvent
 > apparaître dans une capture `tcpdump` en provenance d'un ADWS Microsoft, et
@@ -643,7 +646,7 @@ n'aurait pas demandé d'*upgrade* — cas qui échoue immédiatement après, pui
 
 | Élément | Validé ? | Où |
 |---|---|---|
-| Code de record connu | oui, implicitement | `src/nettcp/nmf.py:262` (KeyError) |
+| Code de record connu | oui, implicitement | `src/nettcp/nmf.py:288` (KeyError) |
 | Ordre des records | non | `classes/server/protocol.py:41-67` |
 | Présence du VersionRecord | non | idem |
 | Valeur de version 1.0 | non | `classes/server/protocol.py:45-46` |
@@ -680,12 +683,12 @@ En mode Duplex, chaque message applicatif est exactement un record `0x06` :
 La charge utile est **opaque pour NMF**. Après désencapsulation GSSAPI, c'est
 du XML binaire WCF précédé de la table de dictionnaire de session [MS-NBFSE].
 
-Dans le dépôt, la classe est déclarée en `src/nettcp/nmf.py:348-353` avec le
+Dans le dépôt, la classe est déclarée en `src/nettcp/nmf.py:374-379` avec le
 couple de champs habituel `('Size', varint)` puis
 `('Payload', pt(raw_bytes, 'Size'))`. Son `__repr__` est volontairement tronqué
-aux dix premiers octets de la charge utile (`src/nettcp/nmf.py:355-361`) pour ne
+aux dix premiers octets de la charge utile (`src/nettcp/nmf.py:381-387`) pour ne
 pas noyer les journaux. La méthode `payload_to_xml`
-(`src/nettcp/nmf.py:363-373`) fait le pont vers la couche WCF : elle construit
+(`src/nettcp/nmf.py:389-399`) fait le pont vers la couche WCF : elle construit
 le dictionnaire in-band, parse les records NBFX et rend du XML texte.
 
 Côté émission, le serveur construit le record dans la boucle de messages
@@ -749,7 +752,7 @@ l'encodage `0x08`. Trois points d'ancrage dans le dépôt :
 
 - `src/nettcp/protocol2xml.py:32-35` lit cette taille puis la table avant tout
  autre record ;
-- `src/nettcp/nmf.py:369` appelle `build_dictionary` sur la charge utile reçue
+- `src/nettcp/nmf.py:395` appelle `build_dictionary` sur la charge utile reçue
  avant de parser les records ;
 - `classes/handlers/dispatcher.py:49` préfixe la réponse encodée par
  `b"\x00"`, c'est-à-dire une table vide.
@@ -810,7 +813,7 @@ Les réglages par défaut du service Windows sont les suivants :
 
 | Paramètre | Valeur Microsoft | Équivalent ici |
 |---|---|---|
-| `maxReceivedMessageSize` | 1 048 576 (1 Mio) | aucun |
+| `maxReceivedMessageSize` | 1 048 576 (1 Mio) | 1 Mio par défaut (`ADWS_MAX_MESSAGE_SIZE`, de 64 Kio à 64 Mio) |
 | `receiveTimeout` | `00:10:00` | 300 s d'inactivité une fois authentifié (`ADWS_IDLE_TIMEOUT`) |
 | `channelInitializationTimeout` | `00:00:30` (défaut WCF) | 30 s en tout avant authentification (`HANDSHAKE_DEADLINE`), 10 s par lecture (`HANDSHAKE_TIMEOUT`) |
 | `maxArrayLength` | 16 384 | aucun |
@@ -825,12 +828,15 @@ Les réglages par défaut du service Windows sont les suivants :
 | `MaxEnumCtxsTotal` | 100 | aucun |
 | `MaxPoolConnections` | 10 | sans objet (pas de pool LDAP) |
 
-Le serveur souverain **n'applique aucun quota de taille de message**. Un
-`SizedEnvelopeRecord` annonçant un varint de plusieurs gigaoctets amènerait
-`raw_bytes_stream` (`src/nettcp/nmf.py:123-125`) à demander autant d'octets à
-`GENSECStream.read(count)`, qui bouclerait sur les trames jusqu'à épuisement
-mémoire du processus fils. C'est, avec le varint non borné, le deuxième point
-de durcissement identifié pour la phase 5.
+Le serveur souverain applique un **quota de taille de message**. Toute longueur
+annoncée par un varint, celle d'un `SizedEnvelopeRecord` comme celle d'un Via,
+est comparée à `MAX_MESSAGE_SIZE` avant la moindre lecture
+(`src/nettcp/nmf.py:96-98`), et une trame GSSAPI annonçant plus de `0xFC30`
+octets est refusée (`src/nettcp/stream/negotiate.py:16`, `:85-88`). Au-delà, la
+connexion est fermée, sans `FaultRecord`. Avant ces bornes, un
+`SizedEnvelopeRecord` annonçant plusieurs gigaoctets amenait `raw_bytes_stream`
+à demander autant d'octets à `GENSECStream.read(count)`, qui bouclait sur les
+trames jusqu'à épuisement mémoire du processus fils.
 
 Le parallélisme mérite la même prudence. `ADWSServer` règle
 `ForkingMixIn.max_children` sur `ServerConfig.max_connections`
@@ -858,10 +864,10 @@ l'émetteur ne connaît pas la taille totale à l'avance.
 ADWS n'en fait jamais usage, et l'état du code le confirme :
 
 - la classe `UnsizedEnvelopedMessageRecord` existe
- (`src/nettcp/nmf.py:387-391`) avec un champ `DataChunks` ;
+ (`src/nettcp/nmf.py:413-417`) avec un champ `DataChunks` ;
 - l'encodeur est explicitement neutralisé : `data_chunks.encode = None`
- (`src/nettcp/nmf.py:140`), donc toute tentative de `to_bytes` échouerait ;
-- le décodeur en flux `data_chunks_stream` (`src/nettcp/nmf.py:142-149`)
+ (`src/nettcp/nmf.py:166`), donc toute tentative de `to_bytes` échouerait ;
+- le décodeur en flux `data_chunks_stream` (`src/nettcp/nmf.py:168-175`)
  référence une variable `data` qui n'existe pas dans sa portée — le paramètre
  s'appelle `stream`. Un `NameError` se produirait à la première invocation.
 
@@ -1019,7 +1025,7 @@ depuis `negotiate_server`, elle est captée par le `except Exception` de la
 phase 2 et se solde par la même fermeture sèche.
 
 L'`AssertionError` mérite une note : `Record.parse_stream` vérifie
-`assert len(data) == s, repr(data)` (`src/nettcp/nmf.py:259`). Si le pair ferme
+`assert len(data) == s, repr(data)` (`src/nettcp/nmf.py:285`). Si le pair ferme
 au milieu d'un record, `read(1)` rend `b''` et l'assertion échoue ; son message
 porte la représentation des octets lus, utile en journal `DEBUG`. Une exécution
 avec `python3 -O` supprimerait l'assertion et laisserait passer un
@@ -1085,13 +1091,13 @@ L'architecture de `src/nettcp/nmf.py` repose sur une description déclarative :
 chaque classe de record porte un `code` et une liste `fields` de couples
 `(nom, décodeur)`. Trois méthodes exploitent cette description :
 
-- `Record.parse(data)` (`src/nettcp/nmf.py:232-253`) — décodage depuis un buffer
+- `Record.parse(data)` (`src/nettcp/nmf.py:258-279`) — décodage depuis un buffer
  complet, renvoie le nombre d'octets consommés et l'objet. Utilisé par
  l'outillage de rejeu de traces.
-- `Record.parse_stream(stream)` (`src/nettcp/nmf.py:255-273`) — décodage
+- `Record.parse_stream(stream)` (`src/nettcp/nmf.py:281-299`) — décodage
  incrémental depuis un flux. **C'est le seul chemin utilisé par le serveur**
  (`classes/server/protocol.py:42`, `:86`, `:131`).
-- `Record.to_bytes` (`src/nettcp/nmf.py:275-287`) — encodage, avec
+- `Record.to_bytes` (`src/nettcp/nmf.py:301-313`) — encodage, avec
  journalisation du champ fautif en cas d'échec.
 
 Le décodeur d'un champ est soit une chaîne de format `struct` (cas de
@@ -1199,8 +1205,8 @@ taille maximale et un contrôle de longueur de varint ont leur place dans
 | Validation du Via | attendue | aucune, tous chemins acceptés |
 | Validation de la chaîne d'*upgrade* | attendue | aucune |
 | Émission de `FaultRecord` | *MAY* | jamais |
-| Borne du varint (5 octets) | normative | absente |
-| Quota de taille de message | *MAY* (1 Mio chez Microsoft) | absent |
+| Borne du varint (5 octets) | normative | appliquée (`MAX_VARINT_BYTES`) |
+| Quota de taille de message | *MAY* (1 Mio chez Microsoft) | 1 Mio par défaut (`ADWS_MAX_MESSAGE_SIZE`) |
 | `UnsizedEnvelopeRecord` | prévu | classe présente, code cassé |
 | Élévation TLS `application/ssl-tls` | prévue | non implémentée |
 | Endpoint `UserName/` | prévu | non implémenté |
@@ -1210,7 +1216,7 @@ taille maximale et un contrôle de longueur de varint ont leur place dans
 Le tableau « Phase 1 — Préambule NMF » de `documentation/03-protocole.md:34-40`
 comporte des valeurs d'octet erronées, probablement issues d'une transcription
 manuelle : les codes de record y sont décalés d'un rang à partir du
-`ModeRecord`. La correction, vérifiée contre `src/nettcp/nmf.py:298-325` et
+`ModeRecord`. La correction, vérifiée contre `src/nettcp/nmf.py:324-351` et
 contre la table normative :
 
 | Record | Valeur publiée | Valeur exacte |
@@ -1221,7 +1227,7 @@ contre la table normative :
 | `KnownEncodingRecord` | `0x04 0x03` | `0x03 0x08` |
 
 Le libellé « encoding=BINARY_WITH_DICT (3) » du même tableau est doublement
-inexact : le membre déclaré en `src/nettcp/nmf.py:184` s'appelle `BINARY_DICT`
+inexact : le membre déclaré en `src/nettcp/nmf.py:210` s'appelle `BINARY_DICT`
 et vaut **8**, la valeur 3 désignant SOAP 1.2 en UTF-8 textuel.
 
 Trois autres imprécisions du même document relèvent du présent chapitre :
@@ -1241,10 +1247,11 @@ documenté mette à jour la documentation dans le même commit.
 Par ordre décroissant de rapport bénéfice/coût :
 
 - **1.** Borner le varint à cinq octets dans `varint_stream`, à l'image de
- `MultiByteInt31.parse`. Trois lignes, supprime un vecteur de déni de service.
-- **2.** Refuser un `SizedEnvelopeRecord` dont la taille annoncée dépasse un
- plafond configurable, aligné par défaut sur le 1 Mio de Microsoft. À placer
- dans `ProtocolHandler.handle_messages`, avant l'appel au dispatcher.
+ `MultiByteInt31.parse`. Fait (`MAX_VARINT_BYTES`).
+- **2.** Refuser une taille annoncée au-delà d'un plafond configurable, aligné
+ par défaut sur le 1 Mio de Microsoft. Fait (`ADWS_MAX_MESSAGE_SIZE`), au
+ décodage du varint lui-même plutôt que dans `ProtocolHandler`, pour que le
+ refus précède toute lecture.
 - **3.** Émettre un `FaultRecord` au lieu de fermer sèchement, au minimum pour
  `UnsupportedMode`, `ContentTypeInvalid`, `UpgradeInvalid` et
  `MaxMessageSizeExceededFault`. Gain immédiat sur la qualité des messages

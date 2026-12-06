@@ -6,7 +6,7 @@ Une fois le préambule [MS-NMF] consommé, le contexte GSSAPI établi et le
 payload descellé puis décodé depuis le XML binaire WCF ([MS-NBFX] /
 [MS-NBFS]), ce qui reste entre les mains du serveur est **du SOAP 1.2
 textuel ordinaire**. C'est un choix d'architecture explicite du projet :
-`src/nettcp/nmf.py:363` (`Record.payload_to_xml`) reconstruit une chaîne XML
+`src/nettcp/nmf.py:389` (`Record.payload_to_xml`) reconstruit une chaîne XML
 lisible, et tout le code applicatif — parsing, routage, handlers,
 sérialisation, fautes — ne manipule plus que des `str`. Le chemin retour est
 symétrique : chaque handler retourne une **chaîne XML SOAP complète**, que
@@ -69,7 +69,7 @@ entre deux balises via `re.sub(r">\s+<", "><", …)`.
 > (`classes/handlers/dispatcher.py:49`). Ce n'est pas du SOAP : c'est la
 > **taille (nulle) de la table de dictionnaire dynamique en bande**
 > [MS-NBFSE], encodée en `MultiByteInt31`. La preuve en est le chemin
-> symétrique : `Record.payload_to_xml` (`src/nettcp/nmf.py:363-373`) appelle
+> symétrique : `Record.payload_to_xml` (`src/nettcp/nmf.py:389-399`) appelle
 > `build_dictionary` (`src/nettcp/protocol2xml.py:30`) qui commence par
 > `size = MultiByteInt31.parse(fp).value` (`:32`) avant de laisser
 > `Record.parse` lire les records WCF. Le projet n'implémente pas le
@@ -1461,7 +1461,7 @@ point unique par lequel passe tout message applicatif. Sa séquence :
   record (SizedEnvelopedMessageRecord, déjà descellé GSSAPI)
         │
         ▼
-  [1] record.payload_to_xml()               src/nettcp/nmf.py:363
+  [1] record.payload_to_xml()               src/nettcp/nmf.py:389
         │     lit la table de dictionnaire dynamique (0 octet),
         │     décode les records WCF, rend une chaîne XML
         ▼
@@ -1493,7 +1493,7 @@ L'appelant est `ProtocolHandler.handle_messages`
 aiguille sur le champ `code` : `0x0c` (`PreambleEndRecord`) déclenche un
 `PreambleAckRecord` (`protocol.py:152-156`), `0x07` (`EndRecord`) ferme la
 conversation (`:183-186`), et `0x06` (`SizedEnvelopedMessageRecord`,
-`src/nettcp/nmf.py:348-349`) est le seul code qui atteigne le dispatcher
+`src/nettcp/nmf.py:374-375`) est le seul code qui atteigne le dispatcher
 (`:159`, appel en `:166`). La réponse est réemballée dans un
 `SizedEnvelopedMessageRecord` (`:172-175`) puis écrite sur le
 `GENSECStream`, donc scellée GSSAPI à l'écriture. Détail d'exploitation :

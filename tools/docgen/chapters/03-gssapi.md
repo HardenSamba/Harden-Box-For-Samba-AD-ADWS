@@ -62,14 +62,16 @@ Le canal doit fournir, avant qu'un seul octet de SOAP ne circule :
 | Authentification mutuelle | Oui | AP-REP émis par gensec si le client l'exige |
 | Intégrité | Oui | `wrap`/`unwrap` gensec, `gssapi.py:150` et `:160` |
 | Confidentialité | Si le client la demande | Aucun `want_feature` dans le dépôt |
-| Autorisation par identité | **Non** | `connection.py:56` force `system_session` |
+| Autorisation par identité | Oui en écriture, **partielle** en lecture | `identity.py:39-50`, `samba_db.py:39-49` ; lectures non filtrées par attribut |
 | Anti-rejeu explicite | Délégué | Aucune vérification de `SND_SEQ` dans le dépôt |
 | Résistance à l'épuisement | **Partielle** | 10 s par lecture et 30 s en tout avant authentification, 300 s d'inactivité après (`connection.py:63`, `:76`) ; au plus 40 processus, réglables (`ADWS_MAX_CONNECTIONS`) |
 
-Le dernier point est le plus important et le plus souvent mal compris : le
-serveur **authentifie** le client de façon irréprochable, puis **n'utilise pas**
-l'identité obtenue pour exécuter les opérations LDB. La section « Identité,
-délégation et contrôle d'accès » détaille ce point, mesures à l'appui.
+L'autorisation par identité est le point le plus souvent mal compris : le
+serveur **authentifie** le client, puis ouvre l'annuaire **sous l'identité
+obtenue**, et refuse la connexion s'il n'en obtient pas. Les écritures sont donc
+jugées par les ACL AD de l'appelant ; les lectures s'exécutent sous son
+identité mais ne sont pas filtrées attribut par attribut. La section
+« Identité, délégation et contrôle d'accès » détaille ce point.
 
 # Anatomie de l'upgrade de sécurité NMF
 
@@ -81,16 +83,16 @@ implémentés dans `src/nettcp/nmf.py` sont les suivants.
 
 | Code | Record | Champs | Ligne |
 |---|---|---|---|
-| `0x00` | `VersionRecord` | MajorVersion, MinorVersion | `nmf.py:298` |
-| `0x01` | `ModeRecord` | Mode (enum) | `nmf.py:306` |
-| `0x02` | `ViaRecord` | ViaLength (varint), Via (UTF-8) | `nmf.py:313` |
-| `0x03` | `KnownEncodingRecord` | Encoding (enum) | `nmf.py:321` |
-| `0x09` | `UpgradeRequestRecord` | Length (varint), Protocol (UTF-8) | `nmf.py:328` |
+| `0x00` | `VersionRecord` | MajorVersion, MinorVersion | `nmf.py:324` |
+| `0x01` | `ModeRecord` | Mode (enum) | `nmf.py:332` |
+| `0x02` | `ViaRecord` | ViaLength (varint), Via (UTF-8) | `nmf.py:339` |
+| `0x03` | `KnownEncodingRecord` | Encoding (enum) | `nmf.py:347` |
+| `0x09` | `UpgradeRequestRecord` | Length (varint), Protocol (UTF-8) | `nmf.py:354` |
 
 Le client de référence vendoré (`src/nettcp/stream/nmf.py:20-33`) montre la
 séquence qu'émet un client conforme : `VersionRecord(1,0)` (`:21`),
-`ModeRecord(2)` (DUPLEX, `nmf.py:189`) en `:22`, `ViaRecord(url)` en `:23`,
-`KnownEncodingRecord(8)` (`BINARY_DICT`, `nmf.py:184`) en `:24`, puis :
+`ModeRecord(2)` (DUPLEX, `nmf.py:215`) en `:22`, `ViaRecord(url)` en `:23`,
+`KnownEncodingRecord(8)` (`BINARY_DICT`, `nmf.py:210`) en `:24`, puis :
 
 ```python
 UpgradeRequestRecord(UpgradeProtocolLength=21,
@@ -103,16 +105,16 @@ est celui du projet amont, pas le client Windows : il documente une séquence
 valide, il ne prouve pas l'ordre exact retenu par WCF.
 
 La séquence réellement émise sur le fil, octet par octet, se déduit de
-`Record.to_bytes` (`nmf.py:275-287`) : un octet de code, puis les champs
+`Record.to_bytes` (`nmf.py:301-313`) : un octet de code, puis les champs
 déclarés dans `fields`.
 
 | Record | Octets émis | Ancrage |
 |---|---|---|
-| `VersionRecord(1,0)` | `00 01 00` | `nmf.py:298-303` |
-| `ModeRecord(DUPLEX)` | `01 02` | `nmf.py:306-310`, `:189` |
-| `ViaRecord(url)` | `02` + varint(len) + UTF-8 | `nmf.py:313-318` |
-| `KnownEncodingRecord(8)` | `03 08` | `nmf.py:321-325`, `:184` |
-| `UpgradeRequestRecord` | `09 15` + `application/negotiate` | `nmf.py:328-333` |
+| `VersionRecord(1,0)` | `00 01 00` | `nmf.py:324-329` |
+| `ModeRecord(DUPLEX)` | `01 02` | `nmf.py:332-336`, `:215` |
+| `ViaRecord(url)` | `02` + varint(len) + UTF-8 | `nmf.py:339-344` |
+| `KnownEncodingRecord(8)` | `03 08` | `nmf.py:347-351`, `:210` |
+| `UpgradeRequestRecord` | `09 15` + `application/negotiate` | `nmf.py:354-359` |
 
 > **Écart avec la documentation du dépôt.** Le tableau de
 > `documentation/03-protocole.md` (lignes 34 à 40) est décalé d'un octet à partir
@@ -121,7 +123,7 @@ déclarés dans `fields`.
 > `0x02 0x02` pour `ModeRecord` (soit la valeur `DUPLEX` **plus** le code de
 > `ViaRecord`), et `0x04 0x03` avec « BINARY_WITH_DICT (3) » pour
 > `KnownEncodingRecord`. Le code fait autorité : le code de record est `0x03`
-> (`nmf.py:322`) et la valeur d'encodage est `8` (`BINARY_DICT`, `nmf.py:184`,
+> (`nmf.py:348`) et la valeur d'encodage est `8` (`BINARY_DICT`, `nmf.py:210`,
 > confirmée par `stream/nmf.py:24`). La paire correcte est donc `03 08`.
 
 ## La bascule côté serveur, ligne à ligne
@@ -138,7 +140,7 @@ consommé.
 - **3.** `protocol.py:90-92` — si le code n'est pas `0x09`, la connexion est
  abandonnée.
 - **4.** `protocol.py:107` — `send_record(nmf.UpgradeResponseRecord)` écrit
- **un seul octet**, `0x0A` (`nmf.py:337`), directement sur le socket brut.
+ **un seul octet**, `0x0A` (`nmf.py:363`), directement sur le socket brut.
 - **5.** `protocol.py:111` — `self.stream = GENSECStream(self.stream)` : le
  `SocketStream` est enveloppé. À partir de cette affectation, tout `read` /
  `write` du reste du serveur passe par la pile de sécurité.
@@ -176,7 +178,7 @@ Elle correspond exactement à la structure « Handshake Message » de [MS-NNS] :
 
 | Offset | Long. | Champ [MS-NNS] | Code du projet |
 |---|---|---|---|
-| 0 | 1 | `MessageId` | `Record.code_fmt = 'B'` (`nmf.py:220`) |
+| 0 | 1 | `MessageId` | `Record.code_fmt = 'B'` (`nmf.py:246`) |
 | 1 | 1 | `MajorVersion` (=0x01) | `('major', 'B')`, écrit `major=1` |
 | 2 | 1 | `MinorVersion` (=0x00) | `('minor', 'B')`, écrit `minor=0` |
 | 3 | 1 | `HighByteOfPayloadSize` | octet de poids fort de `>H` |
@@ -772,7 +774,7 @@ Le corollaire opérationnel est une **contrainte de privilèges** : la base de
 secrets n'est lisible que par root. C'est pourquoi
 `documentation/02-installation.md:124` prescrit `sudo python3 -m src.main` et
 pourquoi l'unit systemd tourne en root. Un `Requires=samba-ad-dc.service` est
-d'ailleurs posé dans `tools/installation/samba-adws.service`.
+d'ailleurs posé dans `debian/samba-adws.service`.
 
 Second corollaire, moins évident : **le serveur ne restreint pas le service
 demandé** — il ne le connaît même pas. Aucun `target_service` n'est posé dans
@@ -812,7 +814,7 @@ le code, dans le sens émission.
  `payload` est le XML binaire WCF produit par le dispatcher.
 - **2.** `protocol.py:176` appelle `send_record(response)` qui fait
  `self.stream.write(record.to_bytes)` (`protocol.py:200-203`). `to_bytes`
- (`nmf.py:275-287`) sérialise `0x06` + varint(Size) + Payload.
+ (`nmf.py:301-313`) sérialise `0x06` + varint(Size) + Payload.
 - **3.** `self.stream` a été remplacé par `GENSECStream` en `protocol.py:111`.
  On entre donc dans `GENSECStream.write` (`gssapi.py:144-152`), qui découpe en
  tranches de `_PLAINTEXT_CHUNK` et applique `self.client_ctx.wrap(data2)`.
@@ -834,7 +836,7 @@ XML SOAP
 
 Le sens réception le confirme exactement : `protocol.py:131` appelle
 `nmf.Record.parse_stream(self.stream)`, où `self.stream` est le `GENSECStream`.
-`Record.parse_stream` (`nmf.py:256-273`) lit **1 octet** pour le code, puis les
+`Record.parse_stream` (`nmf.py:282-299`) lit **1 octet** pour le code, puis les
 champs — chacun de ces `read` traverse `GENSECStream.read(count)`
 (`gssapi.py:162-170`), qui descelle des trames entières et sert les octets
 demandés depuis `_readcache`. Le parseur NMF ne voit donc que du clair.
@@ -945,40 +947,46 @@ Toute la cryptographie est chez Samba.
 
 # Identité, délégation et contrôle d'accès
 
-## Le constat, sans ménagement
+## Le constat
 
-L'identité du client est établie de façon cryptographiquement solide, puis
-**abandonnée**. La preuve tient en trois lignes de `classes/server/connection.py`.
+L'identité du client est établie par la négociation GSSAPI, puis **portée
+jusqu'à l'annuaire**. Une fois `handle_security` réussi, `_serve` demande la
+session au contexte négocié (`classes/server/connection.py:73`) :
+`identity.required` appelle `GENSECStream.session_info()`
+(`src/nettcp/stream/gssapi.py:118-122`), qui rend le `session_info` que
+`samba.gensec` a construit pour le principal authentifié. Si ce contexte ne
+rend rien, ou que la lecture échoue, la connexion est refusée et journalisée
+(`[SECURITY] ... refusing rather than running as SYSTEM`,
+`classes/server/identity.py:39-50`) : il n'existe plus aucun repli vers
+l'identité **SYSTEM** de la base.
 
-```python
-session_info = system_session() if system_session else None
-dispatcher = ADWSDispatcher(self.logger, session_info=session_info)
-```
-
-Ces deux lignes sont `connection.py:56-57` ; elles sont précédées du commentaire
-`Use system_session for SamDB context - auth is done via GSSAPI`
-(`connection.py:55`), qui assume explicitement le raccourci. Le `session_info`
-transmis à tout l'étage applicatif est
-`samba.auth.system_session`, c'est-à-dire l'identité **SYSTEM** de la base,
-pas celle du client. Le contexte gensec (`GENSECStream.client_ctx`) n'est
-consulté à aucun moment après la négociation : une recherche exhaustive sur
-`client_ctx` dans le dépôt ne retourne que des occurrences internes à
-`src/nettcp/stream/gssapi.py`, et **aucun** appel à la méthode `session_info`
-de l'objet gensec n'existe nulle part.
+Il n'en a pas toujours été ainsi. Le serveur construisait autrefois
+`system_session()` à cet endroit, si bien qu'un appelant authentifié voyait
+ensuite toutes ses requêtes exécutées avec les droits de SYSTEM ; et `SambaDB`
+complétait ce repli par un `session_info or system_session()`. Les deux ont
+été retirés avec le ticket #8.
 
 ## Chemin complet du `session_info`
 
 | Étape | Fichier | Valeur véhiculée |
 |---|---|---|
-| Création | `connection.py:56` | `system_session` |
-| Injection dispatcher | `connection.py:57` | idem |
-| Stockage | `dispatcher.py:17-18` | idem |
+| Création | `connection.py:73`, `identity.py:39-50` | session du principal authentifié |
+| Injection dispatcher | `connection.py:77` | idem |
+| Stockage | `dispatcher.py:21-26` | idem |
 | Registre de handlers | `handler_registry.py:11-13` | idem |
 | Handler de base | `base.py:19-21` | idem |
-| Ouverture LDB | `samba_db.py:15,26` | `SamDB(lp=lp, session_info=...)` |
+| Ouverture LDB | `samba_db.py:39-49` | `SamDB(lp=lp, session_info=...)` |
 
-`samba_db.py:15` applique de surcroît un repli
-`session_info or system_session` : même un `None` accidentel finit en SYSTEM.
+Sans `session_info`, `SambaDB._open` refuse d'ouvrir l'annuaire et lève
+`ADWSAuthenticationException` (`samba_db.py:40-45`) au lieu de se rabattre sur
+SYSTEM. Seule la maintenance locale peut encore demander une session SYSTEM, et
+seulement par son nom : `classes/directory/maintenance.py:13`
+(`local_session`), qu'appellent le diagnostic du DC dans `tools/` et les
+fixtures de test, jamais une requête distante. Le test
+`tests/unit/test_system_session_is_local_only.py` échoue si un autre fichier de
+`classes/` ou de `src/` nomme `system_session` ; sa liste blanche compte deux
+entrées, `maintenance.py` et la vérification des backends au démarrage de
+`classes/server/server.py`, qui jette la session obtenue.
 
 Le pool de sessions LDAP mérite une précision, car il est facile de le prendre
 pour une amorce fonctionnelle. `LdapSessionPool.acquire`
@@ -997,27 +1005,26 @@ toute façon pas fonctionner sous cette forme.
 
 ## Conséquences concrètes
 
-- **Toutes les opérations d'annuaire s'exécutent avec les privilèges du
- service**, c'est-à-dire root sur le DC, donc SYSTEM dans LDB. Les ACL AD ne
- sont pas évaluées contre l'utilisateur qui a lancé la cmdlet.
-- Le message d'erreur `InsufficientAccessRights` documenté en
- `documentation/06-depannage.md:293` ne peut donc **pas** provenir d'un refus
- d'ACL lié à l'appelant : il proviendrait d'une contrainte LDB ou d'une
- vérification de politique côté Samba. La section 8 de ce document
- (« Droits insuffisants », `documentation/06-depannage.md:282`), dont la cause
- annoncée est « Le compte authentifié … n'a pas les droits AD »
- (`documentation/06-depannage.md:298`), décrit une intention de conception, pas
- le comportement du code actuel.
-- Il n'y a **aucun contrôle d'autorisation applicatif** : dès lors que le
- handshake GSSAPI réussit, n'importe quel compte du domaine peut déclencher
- n'importe quelle opération exposée par les handlers, y compris les mutations.
- Le seul rempart est l'authentification.
+- **Les écritures sont jugées sur les droits de l'appelant.** Création,
+ modification, suppression, renommage et réinitialisation de mot de passe
+ passent par le module `acl` local de Samba, qui les évalue contre le
+ principal authentifié : le résultat est celui qu'obtiendrait ce même
+ principal en LDAP. Un `InsufficientAccessRights` sur une écriture
+ (`documentation/06-depannage.md`, section 8) est donc une vraie décision
+ d'autorisation.
+- **Les lectures ne sont pas filtrées attribut par attribut.** Samba applique
+ le filtrage de lecture (`acl_read`) dans son frontal LDAP, pas sur une
+ `SamDB` ouverte localement : une lecture s'exécute sous l'identité de
+ l'appelant, mais peut rendre des attributs que ses ACL masqueraient en LDAP.
+ C'est l'écart qui reste, suivi par le ticket #17.
+- Il n'y a **aucun contrôle d'autorisation applicatif** en plus de celui de
+ Samba : le service ne restreint pas lui-même les opérations qu'un compte du
+ domaine peut demander, il s'en remet aux ACL de l'annuaire.
 
-> **Point de durcissement prioritaire (phase 5).** Remplacer `system_session`
-> par la `session_info` produite par le contexte gensec est la modification qui
-> apporterait le plus de sécurité, et la plus structurante : elle transformerait
-> le service d'un proxy privilégié en un véritable relais d'identité, avec
-> évaluation des ACL AD par Samba.
+> **Point de durcissement restant (phase 5).** Fermer l'écart de lecture du
+> ticket #17, soit en filtrant les attributs rendus selon les ACL de
+> l'appelant, soit en passant par le frontal LDAP de Samba pour les
+> lectures.
 
 ## Délégation
 
@@ -1030,13 +1037,17 @@ Aucune forme de délégation n'est implémentée :
 | S4U2Self (protocol transition) | Absent |
 | Connexion `ldapi://` sous l'identité client | Absent |
 
-`documentation/01-architecture.md:155` cite précisément l'absence de délégation
-comme cause d'une limite fonctionnelle : le changement de mot de passe
-self-service (`Set-ADAccountPassword` avec ancien et nouveau mot de passe) échoue
-parce que le module Samba `password_hash` exige l'adresse réseau du client, non
-fournissable via une `SamDB` locale. La piste explicitement mentionnée est la
-« délégation de l'identité du client GSSAPI ». Le reset administrateur
-(`-Reset`) fonctionne, lui, puisqu'il s'exécute avec des privilèges SYSTEM.
+L'absence de délégation a longtemps été tenue pour la cause d'une limite
+fonctionnelle : le changement de mot de passe self-service
+(`Set-ADAccountPassword` avec ancien et nouveau mot de passe) échouait jusqu'à
+la version 1.0.2, parce que le module Samba `password_hash` lit l'adresse
+réseau du client sur la connexion, et qu'une `SamDB` locale n'en a pas. Le
+handler `ChangePassword` pose désormais l'opaque `remoteAddress` avant la
+modification (`documentation/01-architecture.md`, « Password change with the
+old password ») ; le changement passe, sous l'identité de l'appelant, et le
+journal d'authentification l'enregistre sans adresse cliente. Le reset
+administrateur (`-Reset`) s'exécute lui aussi sous l'identité de l'appelant, et
+le module `acl` exige donc le droit de réinitialisation correspondant.
 
 # Diagnostic des échecs d'authentification
 
@@ -1233,7 +1244,7 @@ Deux détails de ce diagramme sont souvent manqués et méritent d'être répét
  phase de préambule en clair : il arrive **après** le handshake, donc scellé.
  `protocol.py:152-157` le traite dans `handle_messages` (la « phase 3 » du
  code), pas dans `handle_preamble`, et y répond par un `PreambleAckRecord`
- (`0x0b`, `nmf.py:344-345`). Le client de référence vendoré confirme l'ordre :
+ (`0x0b`, `nmf.py:370-371`). Le client de référence vendoré confirme l'ordre :
  `src/nettcp/stream/nmf.py:37` installe `GSSAPIStream`, puis `:39` écrit
  `PreambleEndRecord` et `:41` attend l'acquittement ;
  `tools/work/proxy.py:144-148` fait la même chose côté proxy, en accepteur
@@ -1263,7 +1274,7 @@ ici parce qu'ils déterminent le comportement observable en cas d'anomalie.
 | `negotiate` inexistant | `gssapi.py:146,156` | `AttributeError` si I/O avant handshake |
 | `error = None` non gardé | `negotiate.py:70-72` | `TypeError` au lieu d'`IOError` |
 | `SocketStream.read` partiel | `socket.py:27-32` | Retour court silencieux si le pair coupe |
-| `assert` sur lecture courte | `nmf.py:259` | `AssertionError` si le pair coupe net |
+| `assert` sur lecture courte | `nmf.py:285` | `AssertionError` si le pair coupe net |
 
 Un défaut de plus figurait dans ce tableau jusqu'à la version 1.0.4 : la boucle
 de messages tentait de ramener le délai à 2 secondes après chaque réponse, via

@@ -65,10 +65,10 @@ mémoire.
 > `KnownEncodingRecord`, donne `BINARY_WITH_DICT = 3` et fait commencer le
 > `VersionRecord` par `0x00 0x01 0x00 0x01`. Le code contredit chacun de ces
 > points : `Mode = 0x01`, `Via = 0x02`, `KnownEncoding = 0x03`
-> (`src/nettcp/nmf.py:306`, `:313`, `:321`), l'encodage négocié est
-> `KnownEncoding.BINARY_DICT = 8` (`:184`), et le `VersionRecord` tient en trois
-> octets `00 01 00` (`:298-303`). La constante `BINARY_WITH_DICT` n'existe pas ;
-> la valeur `3` désigne en réalité `UTF8` (`:179`). C'est bien la valeur `8`,
+> (`src/nettcp/nmf.py:332`, `:339`, `:347`), l'encodage négocié est
+> `KnownEncoding.BINARY_DICT = 8` (`:210`), et le `VersionRecord` tient en trois
+> octets `00 01 00` (`:324-329`). La constante `BINARY_WITH_DICT` n'existe pas ;
+> la valeur `3` désigne en réalité `UTF8` (`:205`). C'est bien la valeur `8`,
 > et non `7`, qui explique le préfixe de dictionnaire de session en tête de
 > chaque payload (voir plus bas).
 
@@ -152,7 +152,7 @@ disponible avec arguments par défaut depuis Python 3.11 — donc **retourne
 l'entrée inchangée**. Aucune erreur, aucun XML : un faux positif silencieux.
 
 Le décodage réel se fait comme dans `SizedEnvelopedMessageRecord.payload_to_xml`
-(`src/nettcp/nmf.py:363-373`) : lire d'abord le dictionnaire de session, puis
+(`src/nettcp/nmf.py:389-399`) : lire d'abord le dictionnaire de session, puis
 parser l'arbre, puis l'imprimer.
 
 ```python
@@ -310,14 +310,14 @@ Deux lecteurs de trace hexadécimale existent par ailleurs :
 `python3 -m src.nettcp.protocol2xml TRACE_FILE` reconstruit les records NMF et
 décode les payloads `0x06` (`src/nettcp/protocol2xml.py:81-101`) ;
 `python3 -m src.nettcp.nmf TRACE_FILE` s'arrête aux records
-(`src/nettcp/nmf.py:409-431`).
+(`src/nettcp/nmf.py:435-457`).
 
 ## Les trois harnais de test
 
 | Harnais | Emplacement | Portée | Réseau |
 |---|---|---|---|
 | Diagnostic | `tools/test/test_adws.py` | environnement | port seulement |
-| Handlers | `tools/test/test_handlers.py` | logique isolée | aucun |
+| Handlers | `tests/dc/test_handlers.py` | logique isolée | aucun |
 | Bout en bout | `tools/test/Test-ADWS-Sovereign.ps1` | cmdlets réelles | complet |
 
 `test_adws.py` exécute six contrôles (`tools/test/test_adws.py:96-100`) : port
@@ -331,11 +331,18 @@ seuls `<`, `>`, `&` et `"` sont mappés, tout autre point de code reste littéra
 La table `codepoint2name` de `html.entities`, encore importée (`:38-41`), n'est
 plus utilisée nulle part — vestige du bug.
 
-`test_handlers.py` construit un `HandlerRegistry` réel sur `system_session`
-puis vérifie trois propriétés (`tools/test/test_handlers.py:39-59`) : chaque
-clé de `HANDLER_FACTORIES` se résout, `GetVersion` produit un corps
-`<ca:Version…>`, et le `<a:RelatesTo>` est bien recopié — garde-fou de
-l'invariant le plus coûteux du projet (voir scénario 4).
+`tests/dc/test_handlers.py` construit, pour chaque test, un `HandlerRegistry`
+réel sous la session locale SYSTEM (fixture `registry`, `tests/conftest.py:75-87`,
+par `local_session`) : sous le réseau, il n'y a pas de négociation d'où tirer
+une identité. Ces tests prouvent donc le câblage, jamais l'autorisation ; celle-ci
+est vérifiée par `tests/dc/test_session_authorization.py`. Ils contrôlent que
+chaque clé de `HANDLER_ACTIONS` se résout (`tests/dc/test_handlers.py:28-30`),
+que chaque handler répond par un XML dont le `<a:RelatesTo>` recopie le
+`MessageID`, faute comprise (`:36-42`) — garde-fou de l'invariant le plus
+coûteux du projet (voir scénario 4) —, que `GetVersion` produit un élément
+`Version` (`:46-48`) et qu'un `MessageID` inhabituel revient intact (`:52-58`).
+Ils remplacent l'ancien `tools/test/test_handlers.py`, dont les trois contrôles
+ne s'exécutaient pas sous `pytest`.
 
 `Test-ADWS-Sovereign.ps1` est la validation de référence : exécuté depuis un
 poste joint au domaine, il journalise un `.log` et un `.json` horodatés dans
@@ -393,7 +400,7 @@ Valeurs relevées : requête `Get` RootDSE 486 octets, réponse 6833 octets
 | 12 C→S | NMF | `0x0C` | PreambleEnd (scellé) | `classes/server/protocol.py:152` |
 | 13 S→C | NMF | `0x0B` | PreambleAck | `classes/server/protocol.py:156` |
 | 14 C→S | NMF | `0x06` | Get RootDSE, 486 o | `classes/server/protocol.py:159` |
-| 15 S | WCF | — | dictionnaire + records → XML | `src/nettcp/nmf.py:363` |
+| 15 S | WCF | — | dictionnaire + records → XML | `src/nettcp/nmf.py:389` |
 | 16 S | SOAP | — | `RequestContext.from_xml` | `classes/parsing/context.py:38` |
 | 17 S | routage | — | action → `GetHandler` | `classes/handlers/handler_registry.py:15` |
 | 18 S | LDB | — | `search(base="", SCOPE_BASE)` | `classes/handlers/get.py:122` |
@@ -1268,7 +1275,7 @@ DC=samdom,DC=example,DC=com, entry does not exist!')
 | Étape | Couche | Record NMF | Contenu | Code |
 |---|---|---|---|---|
 | 1 C→S | NMF | `0x06` | `transfer/Delete`, 607 o | `classes/server/protocol.py:159` |
-| 2 S | WCF | — | payload → XML | `src/nettcp/nmf.py:363` |
+| 2 S | WCF | — | payload → XML | `src/nettcp/nmf.py:389` |
 | 3 S | SOAP | — | contexte : action + msgid + DN | `classes/parsing/context.py:38` |
 | 4 S | routage | — | `Delete` → `TransferHandler` | `src/handlers/handler_routing.py:38` |
 | 5 S | LDB | — | `db.delete(Dn(...))` → `LdbError` | `classes/handlers/delete.py:30` |
@@ -1539,8 +1546,9 @@ supporté est `-Server`.
 - **1.** Le service écoute-t-il ? `ss -tlnp | grep 9389`, puis
  `python3 tools/test/test_adws.py` sur le DC.
 - **2.** La logique répond-elle hors réseau ?
- `python3 tools/test/test_handlers.py` — si `RelatesTo echoed` échoue, arrêter
- là, rien d'autre ne fonctionnera.
+ `python3 -m pytest tests/dc -q` sur le DC — si
+ `test_a_handler_answers_and_relates_to_its_request` échoue, arrêter là, rien
+ d'autre ne fonctionnera.
 - **3.** Le préambule et Kerberos passent-ils ? Chercher
  la ligne `[SECURITY]` portant `GSSAPI negotiation completed` dans le journal.
 - **4.** Le message arrive-t-il jusqu'à un handler ? Chercher
@@ -1555,7 +1563,8 @@ supporté est `-Server`.
 ## Configuration effective
 
 Tout part de `Config` (`classes/server/config.py:14-51`). Le journal est piloté
-par trois variables d'environnement, lues à la construction :
+par deux variables d'environnement, l'écoute par deux autres, toutes lues à la
+construction :
 
 | Variable | Défaut | Effet | Ligne |
 |---|---|---|---|
@@ -1564,12 +1573,18 @@ par trois variables d'environnement, lues à la construction :
 | `ADWS_HOST` | `0.0.0.0` | interface d'écoute | `server_config.py:44` |
 | `ADWS_PORT` | `9389` | port d'écoute | `server_config.py:45` |
 
-Le service systemd les fixe via `/etc/default/samba-adws`
-(`tools/installation/install.sh:81-87`) : `ADWS_LOG_FILE=/var/log/samba-adws/adws.log`
-et `ADWS_LOG_LEVEL=INFO`. L'unité tourne en `WorkingDirectory` = répertoire
-d'installation, en `root`, avec `Restart=on-failure`
-(`tools/installation/samba-adws.service`). Lancé à la main par
-`python3 -m src.main`, le fichier `adws.log` est créé dans le répertoire courant.
+Le service systemd les lit dans le fichier de configuration
+`/etc/hardensamba/samba-adws/samba-adws.conf`, livré par le paquet
+(`debian/samba-adws.conf:17-18`) : `ADWS_LOG_FILE=/var/log/samba-adws/adws.log`
+et `ADWS_LOG_LEVEL=INFO`. L'unité (`debian/samba-adws.service`, installée en
+`/usr/lib/systemd/system/samba-adws.service`) lit d'abord
+`/etc/default/samba-adws`, fichier qu'écrivait l'installeur des versions
+antérieures et qui n'est plus lu que pour qu'une mise à jour conserve ses
+réglages, puis le fichier de configuration, qui l'emporte quand les deux
+nomment la même variable (`debian/samba-adws.service:15-20`). Elle tourne en
+`WorkingDirectory=/usr/share/samba-adws`, en `root`, avec `Restart=on-failure`.
+Lancé à la main par `python3 -m src.main`, le fichier `adws.log` est créé dans
+le répertoire courant.
 
 `setup_logging` (`classes/server/config.py:28-45`) installe **deux** handlers sur
 le logger nommé `adws` :
@@ -1669,7 +1684,8 @@ Trois flux ne passent pas par `adws`, ce qui explique des « logs manquants ».
 ## Passer en mode verbeux
 
 ```bash
-sudo sed -i 's/^ADWS_LOG_LEVEL=.*/ADWS_LOG_LEVEL=DEBUG/' /etc/default/samba-adws
+sudo sed -i 's/^ADWS_LOG_LEVEL=.*/ADWS_LOG_LEVEL=DEBUG/' \
+    /etc/hardensamba/samba-adws/samba-adws.conf
 sudo systemctl restart samba-adws
 sudo journalctl -u samba-adws -f
 ```
