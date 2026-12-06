@@ -600,11 +600,11 @@ samba-adws 1.0.4 and earlier. Deduced from the code and reproduced by a unit tes
 sudo journalctl -u samba-adws --no-pager | grep 'Cache full, evicting'
 ```
 
-One line per evicted context. A server with the fix logs `contexts open, evicting live` instead, and only when one process has 256 contexts open that were neither read to the end nor released.
+One line per evicted context. samba-adws 1.0.5 and later log `contexts open, evicting live` instead, and only when one process has 256 contexts open that were neither read to the end nor released.
 
 ### Fix
 
-Upgrade samba-adws to a version with the fix. Until then, read the search to its end before the pipeline starts, so that its context is no longer needed when the lookups begin: `(Get-ADUser -Filter *) | Set-ADUser -Description …`, or assign the search to a variable first.
+Upgrade samba-adws to 1.0.5 or later. Until then, read the search to its end before the pipeline starts, so that its context is no longer needed when the lookups begin: `(Get-ADUser -Filter *) | Set-ADUser -Description …`, or assign the search to a variable first.
 
 ---
 

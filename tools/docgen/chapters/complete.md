@@ -4523,9 +4523,8 @@ Par ordre décroissant de rapport bénéfice/coût :
 5. Supprimer la réduction du délai à 2 secondes que la boucle de
   messages tentait après chaque réponse : appliquée à la socket réelle, elle
   aurait ramené le délai d'inactivité de 300 à 2 secondes et coupé la
-  session entre deux cmdlets. C'est fait depuis la version qui suit la
-  1.0.4, comme le retrait des `setblocking(1)` de
-  `src/nettcp/stream/socket.py`.
+  session entre deux cmdlets. C'est fait depuis la version 1.0.5, comme le
+  retrait des `setblocking(1)` de `src/nettcp/stream/socket.py`.
 6. Traiter la fermeture propre du client (`recv` rendant `b''`) comme
   un événement normal, pour cesser de journaliser une trace d'erreur à
   chaque fin de session.
@@ -12531,7 +12530,7 @@ côté Windows, couche à suspecter, vérification, correction.
 | `STATUS_NO_SUCH_USER` (`0xC0000064`) côté serveur | Kerberos | `samba-tool spn list "$(hostname -s)$"` | `samba-tool spn add`, puis `klist purge` |
 | même erreur, SPN correct | horloge | `timedatectl` vs `w32tm /query /status` | resynchroniser (dérive > 5 min = échec) |
 | connexion fermée sans aucune trace serveur | réseau | `ss -tlnp` sur 9389, pare-feu | ouvrir 9389/tcp |
-| cmdlet en échec après une pause : `Broken pipe`, ou session close | délai d'inactivité | `[MESSAGES] ▶ Sending EndRecord to client` sans requête dans les 300 s précédentes | serveur 1.0.3 ou antérieur (10 s) : passer en 1.0.4 ; sinon relever `ADWS_IDLE_TIMEOUT` dans `/etc/hardensamba/samba-adws/samba-adws.conf` (versions postérieures à la 1.0.4) |
+| cmdlet en échec après une pause : `Broken pipe`, ou session close | délai d'inactivité | `[MESSAGES] ▶ Sending EndRecord to client` sans requête dans les 300 s précédentes | serveur 1.0.3 ou antérieur (10 s) : passer en 1.0.4 ; sinon relever `ADWS_IDLE_TIMEOUT` dans `/etc/hardensamba/samba-adws/samba-adws.conf` (1.0.5 et suivantes) |
 | gros objet tronqué / token non désencapsulé | cadrage | `_PLAINTEXT_CHUNK` vs `0xFC30` | ne pas relever `_PLAINTEXT_CHUNK` |
 
 ### Encodage NMF / WCF
@@ -12557,7 +12556,7 @@ côté Windows, couche à suspecter, vérification, correction.
 | `empty base DN at …/partition.c` | recherche | `<adlq:BaseObject>` vide | repli sur `naming_context` |
 | énumération silencieusement partielle | pagination | `WARNING` de troncature à 50000 | relever `MAX_RESULTS_PER_CONTEXT` |
 | `Invalid or expired enumeration context` | forking | Pull arrivé sur une autre connexion, ou après plus de 300 s sans requête (10 s jusqu'en 1.0.3) | conserver la connexion, ou persister le cache ; serveur 1.0.3 ou antérieur : passer en 1.0.4 |
-| `Invalid or expired enumeration context` vers le 257ᵉ objet d'un pipeline | registre | `Cache full, evicting` dans le journal, serveur 1.0.4 ou antérieur | passer à une version corrigée, ou lire toute la recherche avant le pipeline (entre parenthèses ou dans une variable) |
+| `Invalid or expired enumeration context` vers le 257ᵉ objet d'un pipeline | registre | `Cache full, evicting` dans le journal, serveur 1.0.4 ou antérieur | passer en 1.0.5, ou lire toute la recherche avant le pipeline (entre parenthèses ou dans une variable) |
 | scope ignoré, recherche trop large | scope | valeur `<adlq:Scope>` hors `Base`/`OneLevel`/`Subtree` | comparer insensiblement à la casse |
 | `Insufficient access rights` | AD | reproduire en LDAP direct (`ldbedit`) | droit AD manquant, pas un bug ADWS |
 | `Failed to obtain remote address` | Samba | changement self-service de mot de passe | serveur 1.0.2 ou antérieur : passer en 1.0.3, ou utiliser `-Reset` |

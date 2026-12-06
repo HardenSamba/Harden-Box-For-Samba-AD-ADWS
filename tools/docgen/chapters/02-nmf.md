@@ -1276,7 +1276,7 @@ Par ordre décroissant de rapport bénéfice/coût :
 - **5.** Supprimer la réduction du délai à 2 secondes que la boucle de messages
  tentait après chaque réponse : appliquée à la socket réelle, elle aurait
  ramené le délai d'inactivité de 300 à 2 secondes et coupé la session entre
- deux cmdlets. C'est fait depuis la version qui suit la 1.0.4, comme le retrait
+ deux cmdlets. C'est fait depuis la version 1.0.5, comme le retrait
  des `setblocking(1)` de `src/nettcp/stream/socket.py`.
 - **6.** Traiter la fermeture propre du client (`recv` rendant `b''`) comme un
  événement normal, pour cesser de journaliser une trace d'erreur à chaque fin
