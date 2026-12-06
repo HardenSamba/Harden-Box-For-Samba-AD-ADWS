@@ -1,3 +1,26 @@
+samba-adws (1.0.6) unstable; urgency=medium
+
+  * Send every attribute value as the directory holds it. The WCF encoder
+    chose a binary record from what a value looked like, and a typed record
+    stands for fixed characters ([MC-NBFX] 2.2.3), so clients read TRUE as
+    true, 01234 as 1234, 1.50 as 1.5, an uppercase GUID in lowercase and
+    ab== as aQ==, and a value starting with INF, such as INFOS, failed the
+    whole read with "could not convert string to float". A typed record is
+    now used only when it decodes to the very same text, and any other
+    value travels as characters; spaces around a value are kept. The
+    Python client encodes its requests the same way, and a dateTime in a
+    request now reads with its trailing Z.
+  * Take each attribute's LdapSyntax, value encoding and xsi:type from the
+    schema: attributeSyntax, oMSyntax and oMObjectClass, named as [MS-ADDM]
+    2.3.4 names them, read once per server process and again after an
+    hour. Most attributes went out as UnicodeString, so a Boolean such as
+    isCriticalSystemObject reached PowerShell as the string TRUE, and a few
+    were mistyped: objectClassCategory as a Boolean, msDS-KeyVersionNumber
+    as a DN. If the schema cannot be read, the service logs it and falls
+    back to the fixed lists.
+
+ -- HardenSamba <hardensamba@users.noreply.github.com>  Sun, 06 Dec 2026 22:41:00 +0100
+
 samba-adws (1.0.5) unstable; urgency=medium
 
   * Release an enumeration context with the Pull that returns its last
