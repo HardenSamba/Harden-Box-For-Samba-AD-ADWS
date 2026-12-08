@@ -11,8 +11,17 @@ which controllers install and upgrade with `apt` (installation:
    in `samba_adws/__init__.py`, the `.TH` line of `debian/samba-adws.1`, and a
    new `debian/changelog` entry. [`tests/test_packaging.py`](../tests/test_packaging.py) checks that the
    changelog and the manifest agree.
-2. **The release commit**, `Release X.Y.Z`, and an annotated tag `vX.Y.Z` on it.
-   The tag is the form the archive accepts: three numbers, no Debian revision.
+2. **The release commit**, `Release X.Y.Z`, and an annotated tag `vX.Y.Z` on it,
+   both pushed. The tag is the form the archive accepts: three numbers, no
+   Debian revision. The commit must contain `.github/workflows/release.yml`: on
+   a branch forked from `main` before the workflow was merged, merge `main` into
+   the branch first, or the release will start nothing (§ 2). The commit
+   reaches `main` through a pull request merged as a merge commit, not a
+   squash, so that the tag stays in `main`'s history.
+
+   ```bash
+   git push origin <branch> v<version>
+   ```
 3. **The package**, built from that commit and checked:
 
    ```bash
@@ -29,8 +38,9 @@ which controllers install and upgrade with `apt` (installation:
    gh release create v<version> --draft --verify-tag --notes-file notes.md ../samba-adws_<version>_all.deb
    ```
 
-5. **The owner** installs the draft's package on a controller, then publishes
-   the release.
+5. **The owner** installs the draft's package on a controller, publishes the
+   release, and approves the `release` run that appears in the Actions tab. If
+   no run appears, the tagged commit lacks the workflow: run it by hand (§ 2).
 
 ## 2. Publishing into the archive
 
@@ -62,8 +72,10 @@ the same version, and the checksum in the release notes holds for what `apt`
 downloads. Pages caps a site at 1 GB and caches for ten minutes, so a new
 version can take that long to appear.
 
-A release published before the workflow existed has no workflow at its tag;
-publish it by hand, from `main`:
+A release whose tagged commit does not contain `.github/workflows/release.yml`
+starts nothing, and no run or error shows it: a release made before the
+workflow existed, or one tagged on a branch forked before it reached `main`.
+Publish it by hand, from `main`:
 
 ```bash
 gh workflow run release.yml --repo HardenSamba/Harden-Box-For-Samba-AD-ADWS --ref main -f tag=v<version>
@@ -130,4 +142,6 @@ but none of the package's other dependencies:
 - `apt` installs the package from the archive, and resolves its dependencies;
 - `samba-adws --version` is the version the manifest declares.
 
-The release workflow itself only runs on a release that becomes final.
+CI never runs the release workflow: it runs when a release becomes final, or
+by hand from `main` (§ 2 and § 3, step 5), and either way waits for the
+owner's approval in the `release` environment.

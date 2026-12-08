@@ -67,14 +67,15 @@ local `SamDB`, opened **lazily and per process** (the server is a `ForkingTCPSer
 
 ## Installing on the Samba DC
 
-**From the APT archive**, which is the documented path: every release is
-published in a signed archive served from this repository, so the package
+**From the APT archive**, which is the documented path: every release from
+1.0.7 on is published in a signed archive served from this repository, so the package
 installs, upgrades and removes like anything else on a Debian 12 or 13
 controller, and `apt upgrade` brings the next release.
 
 ```bash
-curl -fsSL https://hardensamba.github.io/Harden-Box-For-Samba-AD-ADWS/hardensamba-samba-adws.gpg \
-  | sudo install -m 0644 /dev/stdin /usr/share/keyrings/hardensamba-samba-adws.gpg
+sudo apt install ca-certificates curl
+curl -fsSLo /tmp/hardensamba-samba-adws.gpg https://hardensamba.github.io/Harden-Box-For-Samba-AD-ADWS/hardensamba-samba-adws.gpg \
+  && sudo install -m 0644 /tmp/hardensamba-samba-adws.gpg /usr/share/keyrings/hardensamba-samba-adws.gpg
 echo "deb [signed-by=/usr/share/keyrings/hardensamba-samba-adws.gpg] https://hardensamba.github.io/Harden-Box-For-Samba-AD-ADWS $(. /etc/os-release; echo "$VERSION_CODENAME") main" \
   | sudo tee /etc/apt/sources.list.d/samba-adws.list
 sudo apt update

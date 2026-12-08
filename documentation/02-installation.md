@@ -99,11 +99,15 @@ anything else on a Debian controller does, and `apt` resolves the dependencies.
 
 **From the APT archive.** Every release since 1.0.7 is published in a signed
 archive, served from the `gh-pages` branch of this repository through GitHub
-Pages. Add it once and install; `apt upgrade` then brings each new release:
+Pages. A default Debian has neither `curl` nor the CA certificates, so they
+come first; then add the archive once and install, and `apt upgrade` brings
+each new release. The key is installed only once it has downloaded in full, so
+a failed download leaves no empty keyring behind:
 
 ```bash
-curl -fsSL https://hardensamba.github.io/Harden-Box-For-Samba-AD-ADWS/hardensamba-samba-adws.gpg \
-  | sudo install -m 0644 /dev/stdin /usr/share/keyrings/hardensamba-samba-adws.gpg
+sudo apt install ca-certificates curl
+curl -fsSLo /tmp/hardensamba-samba-adws.gpg https://hardensamba.github.io/Harden-Box-For-Samba-AD-ADWS/hardensamba-samba-adws.gpg \
+  && sudo install -m 0644 /tmp/hardensamba-samba-adws.gpg /usr/share/keyrings/hardensamba-samba-adws.gpg
 echo "deb [signed-by=/usr/share/keyrings/hardensamba-samba-adws.gpg] https://hardensamba.github.io/Harden-Box-For-Samba-AD-ADWS $(. /etc/os-release; echo "$VERSION_CODENAME") main" \
   | sudo tee /etc/apt/sources.list.d/samba-adws.list
 sudo apt update
