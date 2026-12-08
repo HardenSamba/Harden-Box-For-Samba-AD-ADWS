@@ -2,7 +2,7 @@
 import base64
 import binascii
 import re
-from typing import Any, Dict, Optional, Pattern, Tuple
+from typing import Any, Dict, Pattern, Tuple
 
 from src.wcf.dictionary import inverted_dict
 from src.wcf.records.text import (
