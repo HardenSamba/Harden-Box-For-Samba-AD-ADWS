@@ -89,12 +89,12 @@ third-party code, integrated under `src/` but excluded from the §6.1 norms (see
 |---|---|---|
 | `server` | `config`, `server`, `connection`, `protocol`, `service_context` | — |
 | `soap` | `soap_envelope` | `namespaces` |
-| `parsing` | `context`, `body_parser`, `attribute_parser`, `controls_parser`, `filter_parser` | — |
+| `parsing` | `context`, `body_parser`, `attribute_parser`, `controls_parser`, `filter_parser`, `fsmo_move_request` | — |
 | `serialization` | `object_projector`, `xml_renderer`, `value_codec`, `ldb_value`, `ca_elements`, `constructed_attrs`, `dc/domain/group_serializer`, `name_formats`, `syntaxes`, `schema_syntaxes` | `value_special`, `name_filters`, `name_renderers`, `syntax_constants`, `schema_syntax_table` |
 | `handlers` | `dispatcher`, `handler_registry`, `base` + one file per action | `handler_routing` |
 | `enumeration` | `enumeration_registry`, `enumeration_context`, `subscription_cache` | `enumeration`, `subscription_id`, `subscription_registry` |
-| `directory` | `samba_db`, `ldap_attr_builder`, `ldap_session_pool`, `schema_cache`, `domain_loader`, `principal_loader`, `instance_index`, `quota_ledger`, `reservation_lease` | `fsmo_roles`, `schema_syntax_reader` |
-| `faults` | `exceptions`, `faults`, `typed_faults` | `fault_codes` |
+| `directory` | `samba_db`, `ldap_attr_builder`, `ldap_session_pool`, `schema_cache`, `domain_loader`, `principal_loader`, `instance_index`, `quota_ledger`, `reservation_lease`, `fsmo_role_state`, `fsmo_role_writer`, `fsmo_role_move` | `fsmo_roles`, `schema_syntax_reader` |
+| `faults` | `exceptions`, `faults`, `typed_faults`, `custom_action_details`, `fsmo_faults`, `fsmo_move_error` | `fault_codes`, `ldap_win32` |
 
 `dispatcher` receives a `Record`, parses it into a `RequestContext`, routes it to
 the right handler and encodes the response; `parsing/` splits the XML fragments;
