@@ -1,3 +1,21 @@
+samba-adws (1.0.7) unstable; urgency=medium
+
+  * Move FSMO roles the way Move-ADDirectoryServerOperationMasterRole
+    expects ([MS-ADCAP] 3.4.4.6). The MoveADOperationMasterRole action
+    wrote fSMORoleOwner with the first nTDSDSA object a search of the
+    configuration returned, whichever DC that was, ignored Seize, and
+    answered without WasSeized. It now transfers the role to the DC that
+    serves the request through the role's rootDSE operation (becomePdc,
+    becomeRidMaster, ...), as samba-tool fsmo transfer does. It seizes the
+    role only when Seize is set and the transfer failed, writing that DC's
+    own dsServiceName and, for the RID master, creating its RID Set, as
+    samba-tool fsmo seize does. The response says whether the role was
+    seized, and a request without a role moves the PDC emulator. A
+    read-only DC is refused, and faults carry the argument or directory
+    error detail the specification defines.
+
+ -- HardenSamba <hardensamba@users.noreply.github.com>  Tue, 08 Dec 2026 15:44:57 +0100
+
 samba-adws (1.0.6) unstable; urgency=medium
 
   * Send every attribute value as the directory holds it. The WCF encoder
