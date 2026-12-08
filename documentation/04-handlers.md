@@ -142,6 +142,54 @@ relate to its request too.
 | `MoveADOperationMasterRole` | [`move_operation_master_role.py`](../classes/handlers/move_operation_master_role.py) | `Move-ADDirectoryServerOperationMasterRole` (FSMO transfer/seize) |
 | `ChangeOptionalFeature` | [`change_optional_feature.py`](../classes/handlers/change_optional_feature.py) | `Enable-ADOptionalFeature` |
 
+#### `MoveADOperationMasterRole` transfers first and seizes only when asked
+
+[MS-ADCAP] 3.4.4.6 moves one FSMO role to the DC that serves the request. The
+handler does what `samba-tool fsmo transfer` and `samba-tool fsmo seize` do, as
+the caller, so Samba checks the caller's rights on each write:
+
+1. **Request.** `OperationMasterRole` defaults to `PDCEmulator` when absent
+   (3.4.4.6.2.3), and `Seize` to false. A value outside the 2.2.5.3 enumeration,
+   an empty role, a `Seize` that is not an `xs:boolean`, or a missing request
+   body is a Bad Parameter fault, and nothing is read or written.
+2. **Read-only DC.** An RODC holds no role. The PDC emulator is refused with the
+   3.4.4.6.8.2 fault, any other role with the 3.4.4.6.8.3 one, before any write.
+3. **Transfer.** The handler writes the role's rootDSE operation (`becomePdc`
+   with the domain SID in binary, otherwise `becomeRidMaster`,
+   `becomeInfrastructureMaster`, `becomeSchemaMaster` or `becomeDomainMaster`
+   with `1`; 3.4.4.6.2.3.1, [MS-ADTS] 3.1.1.3.3). Samba's rootdse module requires
+   an administrator, then has its replication service fetch the role from the
+   current owner with a DRS extended operation. Once the write returns, the
+   handler reads `fSMORoleOwner` again; it must name this DC's own
+   `dsServiceName`, or the transfer counts as failed. A role this DC already
+   holds goes through the same write, which Samba answers without a change.
+4. **No owner.** A role object that names no owner cannot be transferred.
+   Without `Seize` this is refused with samba-tool's message; with it, the role
+   is seized at once.
+5. **Seizure.** Only when `Seize` is true, the transfer failed, and this DC does
+   not already hold the role, the handler replaces `fSMORoleOwner` with its own
+   `dsServiceName` in one transaction (3.4.4.6.2.3.2). For the RID master the same
+   transaction creates this DC's RID Set; when one exists already, the owner is
+   written alone in a new transaction, as samba-tool does.
+6. **Response.** `MoveADOperationMasterRoleResponse/WasSeized` is `false` after a
+   transfer and `true` after a seizure (3.4.4.6.2.5).
+
+Faults follow 3.4.4.6.8 through
+[`fsmo_faults.py`](../classes/faults/fsmo_faults.py): a Bad Parameter is a sender
+fault with an `ArgumentError` naming the element; an LDB error is a receiver
+fault whose `DirectoryError` carries the LDAP code and its Win32 translation
+from the [MS-ADCAP] 2.2.4.7.7 table, except missing rights, which answer the
+authorization fault's `Error` and `ShortError`. A failed transfer surfaces as
+Samba reports it, usually LDAP 52 (`unavailable`, Win32 8207) with the text
+"Failed FSMO transfer: …".
+
+Up to 1.0.6 the handler replaced `fSMORoleOwner` with whichever `nTDSDSA` object
+of the forest a subtree search returned first, ignored `Seize` and answered an
+empty body. With two DCs, the role could go to the wrong one.
+
+The `Server` header is not checked: the service serves one DC, and the other
+custom actions do not check it either.
+
 ### Internal CRUD
 
 | File | Role |

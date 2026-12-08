@@ -1486,33 +1486,63 @@ moment de la rédaction, et le tableau final signale les deux voies.
 
 `Move-ADDirectoryServerOperationMasterRole` émet l'action
 `…/TopologyManagement/MoveADOperationMasterRole`. Le corps porte
-`<ca:OperationMasterRole>` et `<ca:Seize>`
-(`classes/handlers/move_operation_master_role.py:31-41`).
+`<ca:OperationMasterRole>` et `<ca:Seize>`, lus par
+`classes/parsing/fsmo_move_request.py:24-57`. Un rôle absent vaut `PDCEmulator`
+([MS-ADCAP] 3.4.4.6.2.3), un `Seize` absent vaut faux. Un rôle hors de
+l'énumération 2.2.5.3, un rôle vide, un `Seize` qui n'est pas un `xs:boolean` ou
+un corps manquant donnent la faute « Bad Parameter » (3.4.4.6.8.1), sans lecture
+ni écriture.
 
-La correspondance rôle → objet porteur est une table de gabarits
-(`src/directory/fsmo_roles.py:3-9`), le transfert consistant à réécrire
-l'attribut `fSMORoleOwner` (`fsmo_roles.py:11`) de l'objet cible avec le DN des
-`NTDS Settings` locaux.
+Le rôle est déplacé vers le DC qui sert la requête, avec la session de
+l'appelant, comme le font `samba-tool fsmo transfer` et `samba-tool fsmo seize`
+(`classes/directory/fsmo_role_move.py:20-30`) :
 
-| Rôle | Objet porteur de `fSMORoleOwner` |
-|---|---|
-| `PDCEmulator` | `{domain_dn}` |
-| `RIDMaster` | `CN=RID Manager$,CN=System,{domain_dn}` |
-| `InfrastructureMaster` | `CN=Infrastructure,{domain_dn}` |
-| `SchemaMaster` | `{schema_dn}` |
-| `DomainNamingMaster` | `CN=Partitions,{config_dn}` |
+1. **DC en lecture seule.** Un RODC ne détient aucun rôle. Le PDC est refusé
+   avec la faute 3.4.4.6.8.2, les autres rôles avec la faute 3.4.4.6.8.3, avant
+   toute écriture (`fsmo_role_move.py:33-38`).
+2. **Transfert.** Le gestionnaire écrit l'opération rootDSE du rôle
+   (`classes/directory/fsmo_role_writer.py:25-41`, table
+   `src/directory/fsmo_roles.py:22-28`), comme l'indiquent 3.4.4.6.2.3.1 et
+   [MS-ADTS] 3.1.1.3.3. Le module rootdse de Samba exige un administrateur, puis
+   son service de réplication demande le rôle au détenteur actuel par une
+   opération étendue DRS. Le gestionnaire relit ensuite `fSMORoleOwner` : il doit
+   désigner le `dsServiceName` du DC, sinon le transfert compte comme un échec
+   (`fsmo_role_move.py:55-61`). Un rôle déjà détenu passe par la même écriture,
+   à laquelle Samba répond sans rien changer.
+3. **Rôle sans détenteur.** Il ne peut pas être transféré. Sans `Seize`, la
+   requête est refusée avec le message de samba-tool ; avec `Seize`, le rôle est
+   saisi directement.
+4. **Saisie.** Elle n'a lieu que si `Seize` est vrai, que le transfert a échoué
+   et que le DC ne détient pas déjà le rôle. Le gestionnaire remplace
+   `fSMORoleOwner` par son propre `dsServiceName`, dans une transaction
+   (3.4.4.6.2.3.2, `fsmo_role_writer.py:45-70`). Pour le maître RID, la même
+   transaction crée le RID Set du DC ; s'il existe déjà, le propriétaire est
+   écrit seul dans une nouvelle transaction, comme le fait samba-tool.
+5. **Réponse.** `MoveADOperationMasterRoleResponse/WasSeized` vaut `false` après
+   un transfert et `true` après une saisie (3.4.4.6.2.5).
 
-Un rôle absent de cette table provoque une `ValueError` traduite en faute
-`MoveADOperationMasterRoleFault`. Le DN du nouveau propriétaire est découvert
-par `(&(objectClass=nTDSDSA)(options=*))` dans le contexte de configuration
-(`move_operation_master_role.py:53-61`).
+| Rôle | Opération rootDSE (transfert) | Objet porteur de `fSMORoleOwner` (saisie) |
+|---|---|---|
+| `PDCEmulator` | `becomePdc` = SID du domaine, en binaire | `{domain_dn}` |
+| `RIDMaster` | `becomeRidMaster` = `1` | `CN=RID Manager$,CN=System,{domain_dn}` |
+| `InfrastructureMaster` | `becomeInfrastructureMaster` = `1` | `CN=Infrastructure,{domain_dn}` |
+| `SchemaMaster` | `becomeSchemaMaster` = `1` | `{schema_dn}` |
+| `DomainNamingMaster` | `becomeDomainMaster` = `1` | `CN=Partitions,{config_dn}` |
 
-> **Limite explicite.** Le drapeau `Seize` est extrait, journalisé, puis
-> **délibérément ignoré** (`move_operation_master_role.py:22-23`, la ligne
-> `_ = seize`). Transfert gracieux et saisie autoritaire produisent donc la
-> même écriture ; le protocole de transfert propre à FSMO (`becomeDomainMaster`
-> et consorts) n'est pas mis en œuvre. Aucun test du dépôt ne couvre cette
-> action.
+Les fautes suivent 3.4.4.6.8 (`classes/faults/fsmo_faults.py:30-66`). Une erreur
+LDB devient une faute « Receiver » dont le `DirectoryError` porte le code LDAP
+et sa traduction Win32, d'après la table de 2.2.4.7.7
+(`src/faults/ldap_win32.py`). L'absence de droits fait exception : elle donne la
+faute d'autorisation, avec `Error` et `ShortError`. Un transfert refusé par le
+détenteur, ou dont le détenteur est injoignable, remonte tel que Samba le
+signale, en général le code LDAP 52 (Win32 8207) avec le texte
+« Failed FSMO transfer: … ».
+
+> **Historique.** Jusqu'à la version 1.0.6 incluse, le gestionnaire remplaçait
+> `fSMORoleOwner` par le premier objet `nTDSDSA` que renvoyait une recherche dans
+> la configuration, ignorait `Seize` et répondait par un corps vide. Avec deux
+> DC, le rôle pouvait aller au mauvais. Les tests de
+> `tests/unit/test_move_operation_master_role.py` couvrent désormais l'action.
 
 ## Traduction de noms
 
@@ -1679,7 +1709,7 @@ abrégées : `WST` = `http://schemas.xmlsoap.org/ws/2004/09/transfer`,
 | `Remove-ADGroupMember` | `WST/Put` `Operation="delete"` sur `member` | `ModifyHandler` (voir réserve) | `PutResponse` vide |
 | `Set-ADAccountPassword -Reset` | `CA/AccountManagement/SetPassword` | `SetPasswordHandler` | `<SetPasswordResponse/>` sans contenu |
 | `Set-ADAccountPassword` (ancien+nouveau) | `CA/AccountManagement/ChangePassword` | `ChangePasswordHandler` | **échoue**, voir limite |
-| `Move-ADDirectoryServerOperationMasterRole` | `CA/TopologyManagement/MoveADOperationMasterRole` | `MoveOperationMasterRoleHandler` | corps vide, `Seize` ignoré |
+| `Move-ADDirectoryServerOperationMasterRole` | `CA/TopologyManagement/MoveADOperationMasterRole` | `MoveOperationMasterRoleHandler` | `<WasSeized>` |
 | `Enable-ADOptionalFeature` | `CA/TopologyManagement/ChangeOptionalFeature` | `ChangeOptionalFeatureHandler` | corps vide |
 
 `*` : le message `Pull` est répété jusqu'à réception de `<wsen:EndOfSequence/>`.
@@ -1731,7 +1761,7 @@ Deux chemins secondaires complètent la carte :
 | `containerHierarchyParent` | émis si parent connu | jamais émis |
 | `nTSecurityDescriptor` en écriture | SDDL accepté | non câblé, lecture base64 seule |
 | WS-Eventing | notifications livrées | abonnements comptés, aucun événement |
-| `Seize` FSMO | saisie autoritaire | ignoré, transfert simple |
+| `Seize` FSMO | saisie après échec du transfert | ignoré jusqu'en 1.0.6 ; transfert puis saisie ensuite |
 | Rôles FSMO exposés par `GetADDomain` | `fSMORoleOwner` réels | tous pointés sur le DC local |
 | Découverte des syntaxes | schéma AD interrogé | tables statiques uniquement |
 | Fautes typées WS-* | levées selon le cas | `TypedFaults` jamais appelé |
