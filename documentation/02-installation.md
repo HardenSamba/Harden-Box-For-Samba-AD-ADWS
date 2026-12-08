@@ -97,6 +97,30 @@ sudo samba-tool spn add "HOST/$(hostname -f)" "$(hostname -s)$"
 The repository carries its own `debian/`, so the service installs the way
 anything else on a Debian controller does, and `apt` resolves the dependencies.
 
+**From the APT archive.** Every release since 1.0.7 is published in a signed
+archive, served from the `gh-pages` branch of this repository through GitHub
+Pages. Add it once and install; `apt upgrade` then brings each new release:
+
+```bash
+curl -fsSL https://hardensamba.github.io/Harden-Box-For-Samba-AD-ADWS/hardensamba-samba-adws.gpg \
+  | sudo install -m 0644 /dev/stdin /usr/share/keyrings/hardensamba-samba-adws.gpg
+echo "deb [signed-by=/usr/share/keyrings/hardensamba-samba-adws.gpg] https://hardensamba.github.io/Harden-Box-For-Samba-AD-ADWS $(. /etc/os-release; echo "$VERSION_CODENAME") main" \
+  | sudo tee /etc/apt/sources.list.d/samba-adws.list
+sudo apt update
+sudo apt install samba-adws
+```
+
+The suites are `bookworm` and `trixie`, Debian 12 and 13, which index the same
+package. Ubuntu's codenames are not served; build the package there (below).
+
+`gpg --show-keys /usr/share/keyrings/hardensamba-samba-adws.gpg` prints the
+fingerprint of the key that signs the archive. The archive serves the very file attached to the GitHub release, whose
+sha256 the release notes give: `apt download samba-adws` fetches it into the
+current directory, and `sha256sum` on it matches them. How a release reaches
+the archive is in [09-release.md](09-release.md).
+
+**Built from the checkout**, on a controller with no access to the archive:
+
 ```bash
 git clone https://github.com/HardenSamba/Harden-Box-For-Samba-AD-ADWS.git
 cd Harden-Box-For-Samba-AD-ADWS

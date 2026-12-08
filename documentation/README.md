@@ -49,6 +49,7 @@ one command rebuilds it with the patch, and the Windows side has two conditions 
 ### [02-installation.md](02-installation.md)
 - Linux and Windows prerequisites
 - Kerberos configuration (`/etc/krb5.conf`, SPN)
+- The Debian package, from the signed APT archive (`apt install samba-adws`) or built from the checkout
 - One-command installation (`git clone` + `sudo tools/installation/install.sh`)
 - Manual startup and systemd service
 - Verification (`Test-NetConnection`, `Get-ADRootDSE`)
@@ -107,6 +108,12 @@ one command rebuilds it with the patch, and the Windows side has two conditions 
 - Checking it from the controller and from a joined Windows client
 - Opening the console on the client: domain logon, UAC
 - What a Samba security update does, and going back
+
+### [09-release.md](09-release.md)
+- Cutting a release: version, tag, package, draft with its checksum
+- Publishing it into the signed APT archive: what the release workflow checks and refuses
+- Setting the archive up once: `tools/release/make_apt_signing_key.sh`
+- What CI checks: installing from a signed archive through apt alone
 
 ---
 

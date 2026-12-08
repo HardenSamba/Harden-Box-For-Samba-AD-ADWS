@@ -67,9 +67,23 @@ local `SamDB`, opened **lazily and per process** (the server is a `ForkingTCPSer
 
 ## Installing on the Samba DC
 
-**As a Debian package**, which is the documented path: the repository carries
-its own `debian/`, `apt` resolves the dependencies, and the result installs,
-upgrades and removes like anything else on the controller.
+**From the APT archive**, which is the documented path: every release is
+published in a signed archive served from this repository, so the package
+installs, upgrades and removes like anything else on a Debian 12 or 13
+controller, and `apt upgrade` brings the next release.
+
+```bash
+curl -fsSL https://hardensamba.github.io/Harden-Box-For-Samba-AD-ADWS/hardensamba-samba-adws.gpg \
+  | sudo install -m 0644 /dev/stdin /usr/share/keyrings/hardensamba-samba-adws.gpg
+echo "deb [signed-by=/usr/share/keyrings/hardensamba-samba-adws.gpg] https://hardensamba.github.io/Harden-Box-For-Samba-AD-ADWS $(. /etc/os-release; echo "$VERSION_CODENAME") main" \
+  | sudo tee /etc/apt/sources.list.d/samba-adws.list
+sudo apt update
+sudo apt install samba-adws
+```
+
+**As a Debian package built here**, on a controller with no access to the
+archive: the repository carries its own `debian/`, and `apt` resolves the
+dependencies the same way.
 
 ```bash
 git clone https://github.com/HardenSamba/Harden-Box-For-Samba-AD-ADWS.git && cd Harden-Box-For-Samba-AD-ADWS
@@ -334,6 +348,7 @@ and binary attributes are returned as raw base64. Details: [01-architecture.md](
 | [06-depannage.md](documentation/06-depannage.md) | Common errors (Kerberos, empty base DN, SOAP faults) |
 | [07-linux-client.md](documentation/07-linux-client.md) | The supported Python client, from Linux |
 | [08-adac.md](documentation/08-adac.md) | Making the Administrative Center find a Samba controller: the one-command Samba rebuild, the client-side conditions, updates |
+| [09-release.md](documentation/09-release.md) | Cutting a release and publishing it into the signed APT archive |
 
 For end-to-end validation: [`Test-ADWS-Sovereign.ps1`](tools/test/Test-ADWS-Sovereign.ps1) from the
 Windows workstation (see [05-tests.md](documentation/05-tests.md)).
