@@ -117,8 +117,19 @@ sudo apt install samba-adws
 The suites are `bookworm` and `trixie`, Debian 12 and 13, which index the same
 package. Ubuntu's codenames are not served; build the package there (below).
 
-`gpg --show-keys /usr/share/keyrings/hardensamba-samba-adws.gpg` prints the
-fingerprint of the key that signs the archive. The archive serves the very file attached to the GitHub release, whose
+The key that signs the archive has this fingerprint, and expires on
+8 December 2031:
+
+```text
+1EF203138237CB04B062F66CA6985B1C4F846D5B
+```
+
+`gpg --show-keys /usr/share/keyrings/hardensamba-samba-adws.gpg` prints it on
+the line under `pub`; run it once the key is installed, before `apt update`. A
+key that prints any other fingerprint is not this archive's: delete it and
+`/etc/apt/sources.list.d/samba-adws.list`, and install nothing from the archive.
+
+The archive serves the very file attached to the GitHub release, whose
 sha256 the release notes give: `apt download samba-adws` fetches it into the
 current directory, and `sha256sum` on it matches them. How a release reaches
 the archive is in [09-release.md](09-release.md).
