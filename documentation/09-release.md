@@ -111,7 +111,11 @@ It skips each step already done:
    the environment's secret `APT_SIGNING_KEY`, unless one is stored already:
    the script never makes a second key. It prints the fingerprint, which then
    goes into [02-installation.md § 3](02-installation.md#3-the-debian-package-recommended)
-   so that a controller can check the key it fetched.
+   so that a controller can check the key it fetched. The key is valid for five
+   years, and its private half exists only in the secret, which GitHub never
+   returns: it can be neither backed up nor extended. Before it expires, delete
+   the secret, run the script again, put the new fingerprint into
+   02-installation.md, and every controller fetches the new public key.
 5. **A run of the workflow** for the tag given, by default the latest release.
    Its deployment waits for approval on the run's page.
 
