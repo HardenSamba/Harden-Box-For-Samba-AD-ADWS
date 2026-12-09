@@ -1,0 +1,40 @@
+Package: samba-adws
+Architecture: all
+Version: 1.0.7
+Priority: optional
+Section: net
+Maintainer: HardenSamba <hardensamba@users.noreply.github.com>
+Installed-Size: 745
+Depends: python3:any, python3-samba, python3-gssapi, samba-common-bin
+Recommends: krb5-user
+Filename: pool/main/s/samba-adws/samba-adws_1.0.7_all.deb
+Size: 209792
+MD5sum: 62d22486edc98c4466a2ab4f3271dc85
+SHA1: 57d7dd1832b095345760b66f10cde7dfb74361e6
+SHA256: 6eaead3034d54fd5e69a03debd9c9dbd289f0ef83d8438b1558083363cd5ff11
+SHA512: 675f5872036b3b0e68d4a5427884ca1a4cc5091f264de808f33462142716117c6a3958e6905d23ae96e72bc2d39b005cdc9e46d9d2051f6d313a572c1b9f03fb
+Homepage: https://github.com/HardenSamba/Harden-Box-For-Samba-AD-ADWS
+Description: Active Directory Web Services for Samba (TCP 9389)
+ The endpoint Windows administration tooling expects on a domain controller.
+ With it the ActiveDirectory PowerShell module, the Active Directory
+ Administrative Center and the rest of RSAT manage a Samba domain the way
+ they manage a Windows one, over the WS-* protocols on tcp/9389.
+ .
+ A pure-Python implementation with no Microsoft component: .NET Message
+ Framing, GSSAPI/SPNEGO through samba.gensec, WCF binary XML, SOAP 1.2 with
+ WS-Addressing, and WS-Transfer, WS-Enumeration and the IMDA data model on
+ top. Every request runs as the principal that authenticated it.
+ .
+ The code is installed as a payload under /usr/share/samba-adws rather than
+ into the Python path: it is two sibling top-level packages named src and
+ classes, and neither name may be claimed in a shared site-packages. The
+ samba-adws command runs the service in the foreground, checks the
+ installation, or drives the supported Linux client.
+ .
+ The unit is installed and left disabled on every controller: enabling it
+ is the administrator's explicit action once the directory is provisioned
+ and the host service principal name is registered, since the service needs
+ both and starting it before either exists fails in a way that points at
+ Samba rather than at the missing domain. An upgrade restarts a running
+ service onto the new code and leaves a stopped one stopped.
+

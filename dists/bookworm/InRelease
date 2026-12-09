@@ -1,0 +1,54 @@
+-----BEGIN PGP SIGNED MESSAGE-----
+Hash: SHA256
+
+Architectures: all amd64 arm64
+Codename: bookworm
+Components: main
+Date: Wed, 09 Dec 2026 10:10:11 +0000
+Label: HardenSamba
+Origin: HardenSamba
+Suite: bookworm
+MD5Sum:
+ d59c0623e1373a5e4f5cb88fc32b03a3             2119 main/binary-all/Packages
+ c5fdf9d0665f44332ea19e62f5af963b             1239 main/binary-all/Packages.gz
+ d41d8cd98f00b204e9800998ecf8427e                0 main/binary-amd64/Packages
+ 4a4dd3598707603b3f76a2378a4504aa               20 main/binary-amd64/Packages.gz
+ d41d8cd98f00b204e9800998ecf8427e                0 main/binary-arm64/Packages
+ 4a4dd3598707603b3f76a2378a4504aa               20 main/binary-arm64/Packages.gz
+SHA1:
+ 442adf662265ce7334389cc3013f5b40897682aa             2119 main/binary-all/Packages
+ 3fb5bd76e6f3032c684914d56cd4ec77d5a356cc             1239 main/binary-all/Packages.gz
+ da39a3ee5e6b4b0d3255bfef95601890afd80709                0 main/binary-amd64/Packages
+ a0fddd5458378c1bf3c10dd2f5c060d1347741ed               20 main/binary-amd64/Packages.gz
+ da39a3ee5e6b4b0d3255bfef95601890afd80709                0 main/binary-arm64/Packages
+ a0fddd5458378c1bf3c10dd2f5c060d1347741ed               20 main/binary-arm64/Packages.gz
+SHA256:
+ 6bc73799e527a33cfc5a7f2424a68b944b81c5fb182be252700e9109558c310b             2119 main/binary-all/Packages
+ 066332edf4f93ab1ff7d2a17ef0f6b81c2f85c3c957ffd9c4c72a94376352806             1239 main/binary-all/Packages.gz
+ e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855                0 main/binary-amd64/Packages
+ f61f27bd17de546264aa58f40f3aafaac7021e0ef69c17f6b1b4cd7664a037ec               20 main/binary-amd64/Packages.gz
+ e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855                0 main/binary-arm64/Packages
+ f61f27bd17de546264aa58f40f3aafaac7021e0ef69c17f6b1b4cd7664a037ec               20 main/binary-arm64/Packages.gz
+SHA512:
+ eb1d31294f09b0eae5732c796167887c26212e6462856d42749cfd284d598c0722670bfc7933a77f1cba5f5ce67cf36da35ba857a58da05c67be2512213fe3dd             2119 main/binary-all/Packages
+ acd866bd437096a1680e6d927002f71f5d0ea9d45077e575d56ab3122b801a68fa0f2a5696aff8f1eb577c8a2feebcd787f209aeac7607cb5713707efea2e45d             1239 main/binary-all/Packages.gz
+ cf83e1357eefb8bdf1542850d66d8007d620e4050b5715dc83f4a921d36ce9ce47d0d13c5d85f2b0ff8318d2877eec2f63b931bd47417a81a538327af927da3e                0 main/binary-amd64/Packages
+ 1b46b9b08d5b338be9d732a1724795b2eab63daffde377218727c90857b79fe6a47bceed495117fcde60f7339812ef75ef4c69f82dd79fb69b6cbf8006b521f2               20 main/binary-amd64/Packages.gz
+ cf83e1357eefb8bdf1542850d66d8007d620e4050b5715dc83f4a921d36ce9ce47d0d13c5d85f2b0ff8318d2877eec2f63b931bd47417a81a538327af927da3e                0 main/binary-arm64/Packages
+ 1b46b9b08d5b338be9d732a1724795b2eab63daffde377218727c90857b79fe6a47bceed495117fcde60f7339812ef75ef4c69f82dd79fb69b6cbf8006b521f2               20 main/binary-arm64/Packages.gz
+-----BEGIN PGP SIGNATURE-----
+
+iQIzBAEBCAAdFiEEHvIDE4I3ywSwYvZspphbHE+EbVsFAmsZKQMACgkQpphbHE+E
+bVsKIQ/+LQZg8sS2sdzoxg1ff4371waBTBom+qnK2wIlErrfEyyPY+fuQzYgSiQ2
+/UxwFfUrObewSDXQWFW8E/QZm1lX+5rGXJWiE4U8rb/YQx9MiSdiabgo8R40J7je
+Yvutd8qdol3tyD+35ATDQDpN47vClyaXXL1+CP/ntD0+1YqdjmiQAPMQ/1UZKQiP
+rZQeVTaZ55EKoJ2LDlS/AbiT4YB8hNg8jBhkr6tGSvZznOqA4K33T5/+ePmWMtIg
+YylCEyGsjTnDKyCTT5Ip38Z2dnEd/kYATVcVkah9NYsRdI9ZF3Lq7cOGT4JZ29fh
+eR1p6xBbhdkWjwsjiRnoShswRppBq3wQLDKqBCmAoRsCLK62pf1tm885df+pUfWX
+K4bphfbTxnaUxdT3uPpBHt0UWxERkh/O44mILlD8qTw2auvMLOy9aL0JPQj+fjSn
+nZc7mHw/5N/2jBJIhHY1LNhut4kybKe30mNdm9upakG6YNBA2QysFtbFDHQPEvnY
+xP6ozRBrhY9B3QTqUVeiXOhcMR1KaSEd2OddmmcP1YMwBn4BEqLGdhyhV30wRehz
+9vPSxFo+FTlX2tMRbmZUMbEHeW2NO2cwhhtj61TZTVDTv9TQ1R552tp7C/378YU2
+fgKVg4iqXp1zEd54/wXpRcNaitBd68rp4uxLdTCZ4Qaf1Yt6iBY=
+=BT5m
+-----END PGP SIGNATURE-----
