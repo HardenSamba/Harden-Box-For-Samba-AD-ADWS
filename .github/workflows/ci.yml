@@ -1,6 +1,7 @@
-# What every change must pass, on the Debian the module ships on. Two jobs:
-# the level-0 suite with the type and style gates, and the package built,
-# checked, installed and compared with the checkout installer.
+# What every change must pass, on the Debian the module ships on. Three jobs:
+# the level-0 suite with the type and style gates; the package built,
+# checked, installed and compared with the checkout installer; and the
+# package published into a signed archive and installed from it by apt.
 #
 # Only Debian's own tools: no pip on the runner, for the same reason the
 # module has none at install time (contract 7.2), and because a gate whose
@@ -75,3 +76,20 @@ jobs:
           test ! -e /usr/share/samba-adws
           test ! -e /usr/lib/python3/dist-packages/samba_adws
           test ! -e /etc/hardensamba/samba-adws/samba-adws.conf
+
+  # The release's publishing tool, exercised on every change: the package goes
+  # into a signed archive made by tools/release/apt_publish.sh, and the
+  # container that built it installs it from there through apt alone.
+  archive:
+    runs-on: ubuntu-latest
+    container: debian:stable
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends build-essential
+          apt-get build-dep -y .
+          dpkg-buildpackage -us -uc -b
+      - name: Install from a signed archive, through apt alone
+        run: sh tests/package/test_apt_archive.sh ../samba-adws_*_all.deb
