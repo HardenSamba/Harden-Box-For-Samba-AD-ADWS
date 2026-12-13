@@ -1,3 +1,26 @@
+samba-adws (1.0.8) unstable; urgency=medium
+
+  * Enable the AD Recycle Bin the way a directory does it. The
+    ChangeOptionalFeature action (Enable-ADOptionalFeature, and the
+    console's "Enable Recycle Bin") added the feature to msDS-EnabledFeature
+    of CN=Partitions, a system-only attribute, and every controller refused
+    it ("objectclass_attrs: attribute 'msDS-EnabledFeature' ... can only be
+    modified as system"). It now writes the rootDSE enableOptionalFeature
+    "<scope DN>:<feature GUID>" as the caller ([MS-ADTS] 3.1.1.3.4.1.27),
+    so the directory checks the right, the functional level and the scope.
+    Disabling is refused, and the directory's refusals carry their LDAP
+    and Win32 error codes.
+  * Restore deleted objects (Restore-ADObject, the console's Restore and
+    Restore To...) in the one undelete modify a directory takes, under a
+    live parent only.
+  * Forward the show_deleted, show_recycled and show_deactivated_link
+    controls on Get, on the Pull of an enumeration and on Delete, so the
+    console lists the deleted objects and the Recycle Bin can be emptied.
+    show_deactivated_link is always sent non-critical, since a Samba
+    without "harden:recycle bin" refuses it critical.
+
+ -- HardenSamba <hardensamba@users.noreply.github.com>  Mon, 14 Dec 2026 00:07:16 +0100
+
 samba-adws (1.0.7) unstable; urgency=medium
 
   * Move FSMO roles the way Move-ADDirectoryServerOperationMasterRole
