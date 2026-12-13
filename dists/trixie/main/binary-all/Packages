@@ -38,3 +38,43 @@ Description: Active Directory Web Services for Samba (TCP 9389)
  Samba rather than at the missing domain. An upgrade restarts a running
  service onto the new code and leaves a stopped one stopped.
 
+Package: samba-adws
+Architecture: all
+Version: 1.0.8
+Priority: optional
+Section: net
+Maintainer: HardenSamba <hardensamba@users.noreply.github.com>
+Installed-Size: 765
+Depends: python3:any, python3-samba, python3-gssapi, samba-common-bin
+Recommends: krb5-user
+Filename: pool/main/s/samba-adws/samba-adws_1.0.8_all.deb
+Size: 220740
+MD5sum: 2dde81434d2e37aa4d93ce0401f86ce0
+SHA1: 779f6c6e5114208bb206d6f88c5267b469da4f50
+SHA256: 9f0842da60ac4b361e8239713dba9756ac05b1328586eebfab8cc13d33a767d1
+SHA512: 065abe56c32d1c86a43e9c2f104eb26fc8d52a0d0eb19fd3cd256480a3f9bc61db28651e111d6b2666ac390f0eb74e1dd4b1df6bf51d68c2d8fd079f156b40cd
+Homepage: https://github.com/HardenSamba/Harden-Box-For-Samba-AD-ADWS
+Description: Active Directory Web Services for Samba (TCP 9389)
+ The endpoint Windows administration tooling expects on a domain controller.
+ With it the ActiveDirectory PowerShell module, the Active Directory
+ Administrative Center and the rest of RSAT manage a Samba domain the way
+ they manage a Windows one, over the WS-* protocols on tcp/9389.
+ .
+ A pure-Python implementation with no Microsoft component: .NET Message
+ Framing, GSSAPI/SPNEGO through samba.gensec, WCF binary XML, SOAP 1.2 with
+ WS-Addressing, and WS-Transfer, WS-Enumeration and the IMDA data model on
+ top. Every request runs as the principal that authenticated it.
+ .
+ The code is installed as a payload under /usr/share/samba-adws rather than
+ into the Python path: it is two sibling top-level packages named src and
+ classes, and neither name may be claimed in a shared site-packages. The
+ samba-adws command runs the service in the foreground, checks the
+ installation, or drives the supported Linux client.
+ .
+ The unit is installed and left disabled on every controller: enabling it
+ is the administrator's explicit action once the directory is provisioned
+ and the host service principal name is registered, since the service needs
+ both and starting it before either exists fails in a way that points at
+ Samba rather than at the missing domain. An upgrade restarts a running
+ service onto the new code and leaves a stopped one stopped.
+
