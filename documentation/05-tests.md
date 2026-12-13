@@ -141,10 +141,25 @@ and a fault has to relate to its request too. The case list is derived from
 `tests/dc/handler_actions.py`, so registering or removing a handler moves it
 without anyone having to recount the cases here.
 
-One file in `tests/dc/` drives no handler: `test_member_write_flags.py` pins the
-LDB flags a group-membership `Put` ends up applying. It needs `ldb`, so it
-carries the `dc` marker like the rest of level 1 even though it never builds a
-`RequestContext`.
+Two files in `tests/dc/` drive no handler. `test_member_write_flags.py` pins the
+LDB flags a group-membership `Put` ends up applying. `test_undelete_request.py`
+pins the restore of a deleted object (`Restore-ADObject`, the console's
+*Restore* and *Restore To…*): it provisions a throw-away domain in a temporary
+directory, so it needs the Samba bindings but neither a running controller nor
+the domain of the machine, and checks the three ways a `Put` names the new
+place (nothing, the rename attributes, `distinguishedName`), the refusal of a
+restore whose last known parent is deleted too (`ERROR_DS_NO_PARENT_OBJECT`), that
+the controls `Get-ADObject -IncludeDeletedObjects` sends (all critical) read a live
+object, and, on a second domain with the Recycle Bin enabled through the rootDSE,
+`DeleteHandler` deleting a deleted object under `show_deleted` (it becomes a
+recycled object; as an administrator, stock Samba refuses it and HardenSamba with
+`harden:recycle bin = yes` recycles it). `ADWS_TEST_HARDEN_RECYCLE_BIN=yes` opens
+the domains with that option, for the HardenSamba bindings: run it with the
+fork's in-tree bindings first on `PYTHONPATH` (`PYTHONPATH=<fork>/bin/python
+python3 -m pytest tests/dc/test_undelete_request.py`), with and without the
+variable. Both need `ldb`, so
+they carry the `dc` marker like the rest of level 1 even though they never build
+a `RequestContext`.
 
 This replaces `tools/test/test_handlers.py`, whose three checks moved here. That
 script took a `reg` argument that pytest read as a fixture, so its three checks
@@ -287,9 +302,13 @@ Put modifying `relativeDistinguishedName`/`container-hierarchy-parent`, handled
 as an LDB modrdn (`db.rename`) in `handlers/modify.py`. The half the Put leaves out
 is taken from the object's parsed name (`classes/directory/rename_target.py`), so it
 stays escaped: up to 1.0.2 a move rebuilt the relative name from its unescaped value,
-and an object named `a+b, c` could not be moved ("unable to parse dn string"). Recursive deletion
+and an object named `a+b, c` could not be moved ("unable to parse dn string"). A Put
+that also removes `isDeleted` is a restore, not a rename: it becomes the single
+undelete modify of `directory/undelete_request.py` (see
+[08-adac § 8](08-adac.md#8-deleted-objects-and-the-recycle-bin)). Recursive deletion
 (`Remove-AD* -Recursive`) honours the tree-delete control in
-`handlers/delete.py`. Filters with a bare NOT operand (`(!attr=val)`, sent
+`handlers/delete.py`, which also passes on the client's deleted-object
+visibility controls (`Remove-ADObject -IncludeDeletedObjects`). Filters with a bare NOT operand (`(!attr=val)`, sent
 by `Search-ADAccount`, tolerated by AD but rejected by ldb) are normalised to
 `(!(attr=val))` by `filter_parser.py`.
 

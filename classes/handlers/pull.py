@@ -6,7 +6,9 @@ from typing import Any, Dict, List
 from src.enumeration.enumeration import get_enumeration_registry
 
 from classes.enumeration.enumeration_context import EnumerationContext
+from classes.enumeration.pull_controls import pull_query
 from classes.handlers.base import BaseHandler
+from classes.handlers.enumerate import EnumerateHandler
 from classes.parsing.context import RequestContext
 
 PULL_RESPONSE_TEMPLATE = (
@@ -36,9 +38,11 @@ PULL_RESPONSE_TEMPLATE = (
 class PullHandler(BaseHandler):
 
     # Answers with the next batch and the way to continue, or with the same
-    # invalid-context fault its WS-Enumeration siblings return. The batch that
-    # ends the sequence also releases the context: WS-Enumeration 3.2 makes it
-    # invalid from then on and asks the client not to send Release for it.
+    # invalid-context fault its WS-Enumeration siblings return. Visibility
+    # controls first seen on the Pull re-run the search before the first batch.
+    # The batch that ends the sequence also releases the context:
+    # WS-Enumeration 3.2 makes it invalid from then on and asks the client not
+    # to send Release for it.
     def handle(self, context: RequestContext) -> str:
         self.log_request(context)
         enum_context_id = context.enumeration_context
@@ -52,6 +56,11 @@ class PullHandler(BaseHandler):
             return str(
                 self.faults.invalid_enumeration_context(context.message_id, enum_context_id)
             )
+        rerun = pull_query(enum_context, context.ldap_controls)
+        if rerun is not None:
+            searcher = EnumerateHandler(self.logger, self.db.session_info)
+            found = list(searcher.search(rerun))[:registry.MAX_RESULTS_PER_CONTEXT]
+            enum_context.cached_results, enum_context.query = found, rerun
         batch: List[Any] = enum_context.get_next_batch(context.max_elements or 100)
         if enum_context.is_end_of_sequence:
             registry.release_context(enum_context_id)
