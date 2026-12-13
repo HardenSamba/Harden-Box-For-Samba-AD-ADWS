@@ -255,16 +255,24 @@ the directory refuses, and the restore failed.
 **What the controller must do.** Stock Samba reanimates a tombstone, but once the Recycle Bin is
 enabled it fails to restore (it removes an `isRecycled` that a deleted object does not carry,
 `noSuchAttribute`) and it strips the attributes Windows keeps. The HardenSamba branch
-`_Harden-Box-Multi-domains-supports-phase4` with `harden:recycle bin = yes` in `smb.conf`
-behaves as Windows does: a restored object keeps its attributes and links, a recycled object is
+[`v4-25-test-multi-domains`](https://github.com/HardenSamba/Samba/tree/v4-25-test-multi-domains)
+(Debian packages in the APT archive https://hardensamba.github.io/Samba) with
+`harden:recycle bin = yes` in `smb.conf`, on every controller of the forest, behaves as
+Windows does: a restored object keeps its attributes and links, a recycled object is
 refused, a missing parent is refused with `ERROR_DS_NO_PARENT_OBJECT`.
 
 **Enabling the Recycle Bin.** `ChangeOptionalFeature` writes `enableOptionalFeature`
 (`<CN=Partitions DN>:766ddcd8-acd0-445e-f3b9-a7f9b6744f2a`) on the rootDSE as the account that
 asked ([`change_optional_feature.py`](../classes/handlers/change_optional_feature.py)); the
 directory checks the right (*Manage Optional Features*, Enterprise Admins) and the forest
-functional level (2008 R2). Stock Samba refuses it for any account but the local system one
-(*msDS-EnabledFeature can only be modified as system*), so the console shows a fault: enable it
-on the controller instead, with `ldbmodify -H /var/lib/samba/private/sam.ldb` and that
-rootDSE change. With `harden:recycle bin = yes` the console's own button works. Disabling is
-refused, as on Windows.
+functional level (2008 R2). With `harden:recycle bin = yes` the console's own button works,
+and the tombstones that exist become recycled objects. Stock Samba refuses the change for any
+account but the local system one (*rootdse: Insufficient rights for enableoptionalfeature*), so
+the console shows a fault: enable it on the controller instead, with
+`ldbmodify -H /var/lib/samba/private/sam.ldb` and that rootDSE change. Disabling is refused, as
+on Windows.
+
+Up to 1.0.7, `ChangeOptionalFeature` added the feature to `msDS-EnabledFeature` of the scope
+itself. That attribute is system-only, so every controller refused it, the HardenSamba one
+included, and the console showed *objectclass_attrs: attribute 'msDS-EnabledFeature' on entry
+'CN=Partitions,…' can only be modified as system*.
