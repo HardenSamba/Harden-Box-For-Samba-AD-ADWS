@@ -4,6 +4,7 @@ from typing import Any, Dict, List, Optional
 import ldb
 
 from classes.directory.ldap_attr_builder import LdapAttrBuilder
+from classes.directory.live_parent import require_live_parent
 from classes.faults.exceptions import ADWSDataException, ADWSObjectNotFoundException
 from classes.parsing.controls_parser import VISIBILITY_CONTROLS
 
@@ -33,7 +34,7 @@ class UndeleteRequest:
             for e in entries
         )
 
-    # Restores the deleted object and returns the DN it was restored under.
+    # Restores the deleted object under a live parent and returns its new DN.
     def restore(self, dn: str, entries: List[Dict[str, Any]]) -> str:
         found: Any = self.samdb.search(
             base=dn, scope=ldb.SCOPE_BASE, attrs=KNOWN_ATTRS, controls=self.controls
@@ -43,6 +44,7 @@ class UndeleteRequest:
         if "isDeleted" not in found[0]:
             raise ADWSDataException(f"Not a deleted object: {dn}")
         target = self._target_dn(found[0], entries)
+        require_live_parent(self.samdb, target)
         self.samdb.modify(self._message(found[0].dn, target, entries), self.controls)
         return target
 

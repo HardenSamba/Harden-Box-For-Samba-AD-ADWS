@@ -237,6 +237,12 @@ needs the module and the controller to agree.
 controls, on a `Get` and on the `Pull` of an enumeration (not on the `Enumerate`: [MS-WSPELD]
 2.2.3.1 puts enumeration controls on `Pull`). The module forwards both to Samba
 ([`get.py`](../classes/handlers/get.py), [`pull_controls.py`](../classes/enumeration/pull_controls.py)).
+`Get-ADObject -IncludeDeletedObjects` also sends `show_deactivated_link`
+(1.2.840.113556.1.4.2065), critical; the module always passes it on as non-critical
+([`controls_parser.py`](../classes/parsing/controls_parser.py)). Samba only looks for that
+control and never marks it handled, so a critical one makes it refuse the operation
+(*Unsupported critical extension*), and the cmdlet answered *not found* even for a live
+object.
 
 **Restoring.** A restore is a `Put` on the deleted object that removes `isDeleted`. The module
 turns it into the one modify a directory takes for an undelete ([MS-ADTS] 3.1.1.5.3.7.2):
@@ -247,6 +253,22 @@ order, the `distinguishedName` the `Put` carries, the `relativeDistinguishedName
 plain *Restore*). Any other attribute of the same `Put` is written by the same modify. Before
 this, the `Put` went down the rename path: the module renamed the deleted object first, which
 the directory refuses, and the restore failed.
+
+The new parent must be a live object. The module checks it first, with a base search that
+carries no visibility control ([`live_parent.py`](../classes/directory/live_parent.py)), and
+otherwise refuses the restore with `ERROR_DS_NO_PARENT_OBJECT` (*00002089: The operation could
+not be performed because the object's parent is either uninstantiated or deleted*), as AD does.
+Restore the parent first (`Restore-ADObject` on the container, then on its children). Without
+this check, a plain *Restore* of an object whose last known parent was deleted too made the
+object live inside `CN=Deleted Objects` on stock Samba and on HardenSamba without
+`harden:recycle bin`.
+
+**Emptying the Recycle Bin.** `Remove-ADObject -IncludeDeletedObjects` on a deleted object
+makes it a recycled object, which can no longer be restored. The `Delete` carries
+`show_deleted`; the module passes the client's visibility controls on
+([`delete.py`](../classes/handlers/delete.py)). Stock Samba lets only its local system account
+delete a deleted object (*Delete of '…' failed*); HardenSamba with `harden:recycle bin = yes`
+lets an administrator do it, as Windows does.
 
 > Deduction, not capture: which of the three forms the console and `Restore-ADObject` send was
 > not observed on the wire. The module accepts all three; a capture of the console's `Put`
@@ -270,7 +292,11 @@ and the tombstones that exist become recycled objects. Stock Samba refuses the c
 account but the local system one (*rootdse: Insufficient rights for enableoptionalfeature*), so
 the console shows a fault: enable it on the controller instead, with
 `ldbmodify -H /var/lib/samba/private/sam.ldb` and that rootDSE change. Disabling is refused, as
-on Windows.
+on Windows. A refusal reaches the client as a `ChangeOptionalFeatureFault`
+([`optional_feature_faults.py`](../classes/faults/optional_feature_faults.py)): the
+directory's refusal is a `DirectoryError` carrying the LDAP result code (`ErrorCode`, 50 for
+the missing right) and its Win32 code (`Win32ErrorCode`, 5); a missing request element and the
+disable refusal are an `ArgumentError` naming the element.
 
 Up to 1.0.7, `ChangeOptionalFeature` added the feature to `msDS-EnabledFeature` of the scope
 itself. That attribute is system-only, so every controller refused it, the HardenSamba one

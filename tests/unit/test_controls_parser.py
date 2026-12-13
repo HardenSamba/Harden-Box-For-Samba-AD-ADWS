@@ -27,18 +27,29 @@ def _envelope(*oids: str) -> str:
     )
 
 
-# Get-ADObject -IncludeDeletedObjects sends these three controls.
+# Get-ADObject -IncludeDeletedObjects sends these three controls, all critical.
 def test_deleted_object_visibility_controls_translate_to_ldb_names() -> None:
     root = ET.fromstring(_envelope(SHOW_DELETED, SHOW_RECYCLED, SHOW_DEACTIVATED_LINK))
     assert ControlsParser.to_ldb(root) == [
-        "show_deleted:1", "show_recycled:1", "show_deactivated_link:1",
+        "show_deleted:1", "show_recycled:1", "show_deactivated_link:0",
     ]
 
 
 # 2065 used to be translated to "managedBy", which ldb rejects outright.
 def test_show_deactivated_link_is_no_longer_an_attribute_name() -> None:
     root = ET.fromstring(_envelope(SHOW_DEACTIVATED_LINK))
-    assert ControlsParser.to_ldb(root) == ["show_deactivated_link:1"]
+    assert ControlsParser.to_ldb(root) == ["show_deactivated_link:0"]
+
+
+# Samba only looks for 2065 (extended_dn_out.c), so a critical one is refused
+# as an "Unsupported critical extension" and a Get of a live object fails: it
+# is always passed as non-critical, the other controls keep their criticality.
+def test_show_deactivated_link_is_never_critical() -> None:
+    context = RequestContext.from_xml(_envelope(SHOW_DEACTIVATED_LINK, SHOW_DELETED))
+    assert context.ldap_controls == ["show_deactivated_link:0", "show_deleted:1"]
+    assert ControlsParser.for_object_read(context.ldap_controls) == [
+        "sd_flags:1:0", "show_deactivated_link:0", "show_deleted:1",
+    ]
 
 
 # A single-object Get keeps its SD read and gains only the visibility controls.

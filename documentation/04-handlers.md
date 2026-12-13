@@ -140,7 +140,7 @@ relate to its request too.
 | `GetADForest` | [`get_ad_forest.py`](../classes/handlers/get_ad_forest.py) | `Get-ADForest` |
 | `GetVersion` | [`get_version.py`](../classes/handlers/get_version.py) | ADWS version number |
 | `MoveADOperationMasterRole` | [`move_operation_master_role.py`](../classes/handlers/move_operation_master_role.py) | `Move-ADDirectoryServerOperationMasterRole` (FSMO transfer/seize) |
-| `ChangeOptionalFeature` | [`change_optional_feature.py`](../classes/handlers/change_optional_feature.py) | `Enable-ADOptionalFeature` (and the console's *Enable Recycle Bin*): a rootDSE `enableOptionalFeature` modify, `<scope DN>:<feature GUID>`, as the requester; `Disable-ADOptionalFeature` is refused with a fault, since AD cannot disable the Recycle Bin either |
+| `ChangeOptionalFeature` | [`change_optional_feature.py`](../classes/handlers/change_optional_feature.py) | `Enable-ADOptionalFeature` (and the console's *Enable Recycle Bin*): a rootDSE `enableOptionalFeature` modify, `<scope DN>:<feature GUID>`, as the requester; `Disable-ADOptionalFeature` is refused with a fault, since AD cannot disable the Recycle Bin either. Faults ([`optional_feature_faults.py`](../classes/faults/optional_feature_faults.py)): a missing request element or the disable refusal is an `ArgumentError` naming the element (`FeatureId`, `DistinguishedName`, `Enable`); a refusal by the directory is a `DirectoryError` with the LDAP result code as `ErrorCode` and its Win32 translation as `Win32ErrorCode` ([MS-ADCAP] 2.2.4.7), as `MoveADOperationMasterRole` reports it |
 
 #### `MoveADOperationMasterRole` transfers first and seizes only when asked
 
@@ -195,8 +195,8 @@ custom actions do not check it either.
 | File | Role |
 |---|---|
 | [`create.py`](../classes/handlers/create.py) — `CreateHandler` | Creation logic used by `CRUDHandler` |
-| [`modify.py`](../classes/handlers/modify.py) — `ModifyHandler` | Modification logic used by `TransferHandler` (Put). A Put removing `isDeleted` is a restore and goes to [`undelete_request.py`](../classes/directory/undelete_request.py) — `UndeleteRequest` (one modify: `isDeleted` removed, `distinguishedName` replaced, under `show_deleted`) |
-| [`delete.py`](../classes/handlers/delete.py) — `DeleteHandler` | Deletion logic used by `TransferHandler` (Delete) |
+| [`modify.py`](../classes/handlers/modify.py) — `ModifyHandler` | Modification logic used by `TransferHandler` (Put). A Put removing `isDeleted` is a restore and goes to [`undelete_request.py`](../classes/directory/undelete_request.py) — `UndeleteRequest` (one modify: `isDeleted` removed, `distinguishedName` replaced, under `show_deleted`). The new parent must be a live object, checked first by a base search without visibility controls ([`live_parent.py`](../classes/directory/live_parent.py)); otherwise the restore is refused with `ERROR_DS_NO_PARENT_OBJECT` (`00002089`), as AD refuses it |
+| [`delete.py`](../classes/handlers/delete.py) — `DeleteHandler` | Deletion logic used by `TransferHandler` (Delete): `tree_delete` for `-Recursive`, and the client's `show_deleted` / `show_recycled` / `show_deactivated_link`, so that `Remove-ADObject -IncludeDeletedObjects` deletes a deleted object (which makes it a recycled object) |
 
 ## Routing
 

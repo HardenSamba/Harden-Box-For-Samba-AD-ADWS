@@ -147,7 +147,17 @@ pins the restore of a deleted object (`Restore-ADObject`, the console's
 *Restore* and *Restore To…*): it provisions a throw-away domain in a temporary
 directory, so it needs the Samba bindings but neither a running controller nor
 the domain of the machine, and checks the three ways a `Put` names the new
-place (nothing, the rename attributes, `distinguishedName`). Both need `ldb`, so
+place (nothing, the rename attributes, `distinguishedName`), the refusal of a
+restore whose last known parent is deleted too (`ERROR_DS_NO_PARENT_OBJECT`), that
+the controls `Get-ADObject -IncludeDeletedObjects` sends (all critical) read a live
+object, and, on a second domain with the Recycle Bin enabled through the rootDSE,
+`DeleteHandler` deleting a deleted object under `show_deleted` (it becomes a
+recycled object; as an administrator, stock Samba refuses it and HardenSamba with
+`harden:recycle bin = yes` recycles it). `ADWS_TEST_HARDEN_RECYCLE_BIN=yes` opens
+the domains with that option, for the HardenSamba bindings: run it with the
+fork's in-tree bindings first on `PYTHONPATH` (`PYTHONPATH=<fork>/bin/python
+python3 -m pytest tests/dc/test_undelete_request.py`), with and without the
+variable. Both need `ldb`, so
 they carry the `dc` marker like the rest of level 1 even though they never build
 a `RequestContext`.
 
@@ -297,7 +307,8 @@ that also removes `isDeleted` is a restore, not a rename: it becomes the single
 undelete modify of `directory/undelete_request.py` (see
 [08-adac § 8](08-adac.md#8-deleted-objects-and-the-recycle-bin)). Recursive deletion
 (`Remove-AD* -Recursive`) honours the tree-delete control in
-`handlers/delete.py`. Filters with a bare NOT operand (`(!attr=val)`, sent
+`handlers/delete.py`, which also passes on the client's deleted-object
+visibility controls (`Remove-ADObject -IncludeDeletedObjects`). Filters with a bare NOT operand (`(!attr=val)`, sent
 by `Search-ADAccount`, tolerated by AD but rejected by ldb) are normalised to
 `(!(attr=val))` by `filter_parser.py`.
 

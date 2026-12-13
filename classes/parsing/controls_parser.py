@@ -25,10 +25,15 @@ LDB_CONTROL_BY_OID = {
 }
 
 VISIBILITY_CONTROLS = frozenset(("show_deleted", "show_recycled", "show_deactivated_link"))
+# Controls always passed as non-critical: Samba only looks for them, so a
+# critical one makes ldb refuse the operation ("Unsupported critical extension").
+NON_CRITICAL_CONTROLS = frozenset(("show_deactivated_link",))
 
 
+# Reads the ad:controls of a request and turns them into LDB control strings.
 class ControlsParser:
 
+    # Returns the OID, criticality and value of every ad:control of the request.
     @classmethod
     def parse(cls, root: Any) -> List[Dict[str, Any]]:
         controls: List[Dict[str, Any]] = []
@@ -38,6 +43,7 @@ class ControlsParser:
                 controls.append(entry)
         return controls
 
+    # Returns the LDB form of the controls this server knows, in request order.
     @classmethod
     def to_ldb(cls, root: Any) -> List[str]:
         out: List[str] = []
@@ -54,6 +60,7 @@ class ControlsParser:
         shown = [c for c in client or [] if c.split(":", 1)[0] in VISIBILITY_CONTROLS]
         return ["sd_flags:1:0"] + shown
 
+    # Reads one ad:control element; None when it names no OID.
     @staticmethod
     def _read_one(elem: Any) -> Optional[Dict[str, Any]]:
         oid = elem.get("type") or elem.get("OID")
@@ -64,12 +71,14 @@ class ControlsParser:
         raw = value_elem.text if value_elem is not None else None
         return {"oid": oid.strip(), "critical": critical, "value": raw}
 
+    # Returns "name:criticality[:value]" for a known control, else None.
     @staticmethod
     def _translate(ctrl: Dict[str, Any]) -> Optional[str]:
         name = LDB_CONTROL_BY_OID.get(ctrl["oid"])
         if not name:
             return None
-        criticality = "1" if ctrl["critical"] else "0"
+        critical = ctrl["critical"] and name not in NON_CRITICAL_CONTROLS
+        criticality = "1" if critical else "0"
         if not ctrl["value"]:
             return f"{name}:{criticality}"
         try:

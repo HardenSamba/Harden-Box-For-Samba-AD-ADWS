@@ -111,12 +111,32 @@ def test_braces_around_the_guid_are_dropped(modules: Dict[str, Any]) -> None:
         f"{PARTITIONS}:{RECYCLE_BIN}".encode()]
 
 
+# The fault's custom action detail ([MS-ADCAP] 2.2.4.6).
+def detail_of(reply: ET.Element) -> ET.Element:
+    detail = reply.find(f"{S}Body/{S}Fault/{S}Detail/{{{CA}}}ChangeOptionalFeatureFault")
+    assert detail is not None
+    return detail
+
+
+# The subcode the ActiveDirectory module matches the fault on.
+def subcode_of(reply: ET.Element) -> str:
+    return str(reply.findtext(f"{S}Body/{S}Fault/{S}Code/{S}Subcode/{S}Value"))
+
+
+# The ParameterName of the fault's ArgumentError (2.2.4.5).
+def argument_parameter(reply: ET.Element) -> str:
+    return str(detail_of(reply).findtext(f"{{{CA}}}ArgumentError/{{{CA}}}ParameterName"))
+
+
 # Disabling is refused before anything is written: AD cannot disable it either.
+# The refusal is an ArgumentError naming the Enable element.
 def test_disable_is_refused_without_a_write(modules: Dict[str, Any]) -> None:
     samdb = RecordingSamDB()
     reply = answer(modules, samdb, request(enable="false"))
     assert is_fault(reply) and samdb.writes == []
     assert "cannot be disabled" in ET.tostring(reply, encoding="unicode")
+    assert argument_parameter(reply) == "Enable"
+    assert subcode_of(reply) == "ca:ChangeOptionalFeatureFault"
 
 
 # What the directory refuses (right, level, scope) reaches the client as a fault.
@@ -129,10 +149,30 @@ def test_a_directory_refusal_is_a_fault_with_its_message(modules: Dict[str, Any]
     assert reply.findtext(f"{S}Header/{WSA}RelatesTo") == "urn:uuid:feature-1"
 
 
-# A request missing the scope or the feature is refused without a write.
-@pytest.mark.parametrize("feature, target", [("", PARTITIONS), (RECYCLE_BIN, "")])
-def test_a_missing_element_is_refused(modules: Dict[str, Any], feature: str,
-                                      target: str) -> None:
+# A directory refusal is a DirectoryError (2.2.4.7) carrying the LDAP result
+# code and its Win32 translation, as MoveADOperationMasterRole reports it.
+@pytest.mark.parametrize("code, win32", [(50, "5"), (53, "8245"), (32, "8240")])
+def test_a_directory_refusal_carries_its_error_codes(modules: Dict[str, Any], code: int,
+                                                     win32: str) -> None:
     samdb = RecordingSamDB()
-    assert is_fault(answer(modules, samdb, request(feature=feature, target=target)))
-    assert samdb.writes == []
+    samdb.error = LdbError(code, "rootdse: refused")
+    reply = answer(modules, samdb, request())
+    directory = detail_of(reply).find(f"{{{CA}}}DirectoryError")
+    assert directory is not None
+    assert directory.findtext(f"{{{CA}}}ErrorCode") == str(code)
+    assert directory.findtext(f"{{{CA}}}Win32ErrorCode") == win32
+    assert directory.findtext(f"{{{CA}}}Message") == "rootdse: refused"
+    assert subcode_of(reply) == "ca:ChangeOptionalFeatureFault"
+    assert reply.findtext(f"{S}Header/{WSA}RelatesTo") == "urn:uuid:feature-1"
+
+
+# A request missing the scope or the feature is refused without a write, with
+# an ArgumentError naming the missing element.
+@pytest.mark.parametrize("feature, target, missing", [
+    ("", PARTITIONS, "FeatureId"), (RECYCLE_BIN, "", "DistinguishedName")])
+def test_a_missing_element_is_refused(modules: Dict[str, Any], feature: str,
+                                      target: str, missing: str) -> None:
+    samdb = RecordingSamDB()
+    reply = answer(modules, samdb, request(feature=feature, target=target))
+    assert is_fault(reply) and samdb.writes == []
+    assert argument_parameter(reply) == missing

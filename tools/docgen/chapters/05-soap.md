@@ -991,7 +991,7 @@ colonne « Nom [MS-ADTS] » est le nom canonique de l'OID.
 | `1.2.840.113556.1.4.417` | `show_deleted` | LDAP_SERVER_SHOW_DELETED | conforme |
 | `1.2.840.113556.1.4.1413` | `permissive_modify` | LDAP_SERVER_PERMISSIVE_MODIFY | conforme |
 | `1.2.840.113556.1.4.1339` | `domain_scope` | LDAP_SERVER_DOMAIN_SCOPE | conforme |
-| `1.2.840.113556.1.4.2065` | `show_deactivated_link` | LDAP_SERVER_SHOW_DEACTIVATED_LINK | conforme |
+| `1.2.840.113556.1.4.2065` | `show_deactivated_link` | LDAP_SERVER_SHOW_DEACTIVATED_LINK | toujours non critique (voir ci-dessous) |
 | `1.2.840.113556.1.4.1504` | `asq` | LDAP_SERVER_ASQ | conforme |
 | `1.2.840.113556.1.4.2064` | `show_recycled` | LDAP_SERVER_SHOW_RECYCLED | conforme |
 | `2.16.840.1.113730.3.4.2` | `manageDSAIT` | ManageDsaIT (RFC 3296) | conforme |
@@ -1015,6 +1015,16 @@ colonne « Nom [MS-ADTS] » est le nom canonique de l'OID.
 > -IncludeDeletedObjects` (`…1.4.417`, `…1.4.2064`, `…1.4.2065`) se
 > traduisent tous en noms `ldb` valides
 > (`tests/unit/test_controls_parser.py`).
+>
+> **`show_deactivated_link` est toujours transmis non critique**
+> (`show_deactivated_link:0`, `NON_CRITICAL_CONTROLS`), quelle que soit la
+> criticité du client. Samba ne fait que tester sa présence
+> (`extended_dn_out.c`) et ne le marque jamais traité : critique, `ldb`
+> refuse l'opération (« Unsupported critical extension
+> 1.2.840.113556.1.4.2065 »), et `Get-ADObject -IncludeDeletedObjects`, qui
+> l'envoie critique, répondait « not found » même pour un objet vivant.
+> Seul HardenSamba avec `harden:recycle bin = yes` le traite, et seulement
+> en recherche.
 
 Autres observations à porter au dossier :
 
@@ -1120,13 +1130,17 @@ exige `SeSecurityPrivilege`. Deux conséquences directes :
  Objects. Les autres contrôles du client restent ignorés sur le `Get`, car
  leur valeur BER ne survit pas à `_translate` (voir la limite structurelle
  ci-dessus).
-- **`DeleteHandler` ne passe pas par `ControlsParser`.** Il cherche la
- chaîne littérale `1.2.840.113556.1.4.805` dans le XML brut
- (`delete.py:42`) et, si elle y figure, envoie `tree_delete:1`. C'est
- volontairement grossier — la constante `_TREE_DELETE_OID`
- (`delete.py:10`) est commentée comme provenant de `Remove-AD* -Recursive`
- — mais cela signifie qu'un OID mentionné n'importe où dans le message
- déclenche la suppression récursive. À durcir.
+- **`DeleteHandler` ajoute les contrôles de visibilité du client**
+ (`show_deleted`, `show_recycled`, `show_deactivated_link`, via
+ `pull_controls.visibility_controls`), comme le `Get` : `Remove-ADObject
+ -IncludeDeletedObjects` supprime un objet supprimé, qui devient un objet
+ recyclé (`tests/unit/test_delete_controls.py`). Pour `tree_delete`, il ne
+ passe pas par `ControlsParser` : il cherche la chaîne littérale
+ `1.2.840.113556.1.4.805` dans le XML brut et, si elle y figure, envoie
+ `tree_delete:1`. C'est volontairement grossier — la constante
+ `_TREE_DELETE_OID` (`delete.py:10`) est commentée comme provenant de
+ `Remove-AD* -Recursive` — mais cela signifie qu'un OID mentionné n'importe
+ où dans le message déclenche la suppression récursive. À durcir.
 
 # Les fautes SOAP
 
