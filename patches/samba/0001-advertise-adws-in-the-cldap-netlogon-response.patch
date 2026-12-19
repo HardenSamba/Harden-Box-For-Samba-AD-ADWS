@@ -18,7 +18,6 @@ Description: advertise Active Directory Web Services in the CLDAP netlogon respo
  DS_SERVER_WEBSERV already exists in librpc/idl/netlogon.idl, as does
  NBT_SERVER_ADS_WEB_SERVICE in librpc/idl/nbt.idl; both are 0x00002000.
 Author: HardenSamba
-Bug: https://github.com/HardenSamba/samba-adcs/issues/20
 Forwarded: not-needed
 Last-Update: 2026-08-20
 --- a/source4/dsdb/samdb/ldb_modules/netlogon.c
