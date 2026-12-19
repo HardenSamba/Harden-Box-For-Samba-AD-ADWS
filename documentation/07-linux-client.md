@@ -192,7 +192,7 @@ A distinguished name is a **position**, not an identity.
 `OU=Staff,OU=Paris,DC=example,DC=test` stops existing the moment somebody
 renames `OU=Paris` or moves `OU=Staff` under another container, and every saved
 view a console stored that way breaks silently. An `objectGUID` never changes,
-which is why `hardensamba-webui` holds GUIDs and needs to hand one back as a
+which is why a console holds GUIDs and needs to hand one back as a
 search base.
 
 `search_query` therefore accepts three spellings of `base`, and so does
@@ -624,7 +624,7 @@ that did not would find half a page.
 
 ### Read only, for now
 
-`search` is the verb `hardensamba-webui#9` and `#20` were blocked on. The write
+`search` is the verb `#20` was blocked on. The write
 verbs exist on `ADWSWriteClient` and are not exposed here yet. The identity
 question that held them up is answered: `#8` binds every request to the Kerberos
 principal in the caller's credential cache, and the server enforces that

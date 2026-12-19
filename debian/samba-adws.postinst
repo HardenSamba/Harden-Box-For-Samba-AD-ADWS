@@ -2,7 +2,7 @@
 # Leaves the unit installed and disabled, whatever the controller's state.
 #
 # Contract 4.2: a unit MUST NOT be enabled by default on install; enabling it
-# is the administrator's explicit action, or the job of hardensamba-roles. An
+# is the administrator's explicit action. An
 # earlier version of this script enabled and started the service when a
 # provisioned directory existed, and it never did so in practice: debhelper's
 # own snippet above records the unit's state before this code runs,

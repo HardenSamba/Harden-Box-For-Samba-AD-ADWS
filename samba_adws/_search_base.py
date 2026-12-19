@@ -4,7 +4,7 @@
 tree and it changes the moment somebody renames an organisational unit or drags
 an account into another one; an `objectGUID` is issued once and never changes.
 A consumer that stored `OU=Staff,OU=Paris,DC=example,DC=test` for a saved view
-finds it broken after a reorganisation, which is why `hardensamba-webui` keeps
+finds it broken after a reorganisation, which is why a console keeps
 the GUID and needs to be able to hand one back as a base.
 
 **The wire form is LDAP's own extended DN, `<GUID=...>`.** It is not invented

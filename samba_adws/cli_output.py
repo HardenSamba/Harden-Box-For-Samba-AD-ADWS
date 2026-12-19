@@ -1,7 +1,7 @@
 """How the command answers: JSON on stdout, a reason on stderr, an exit status.
 
 The consumer is another module running this as a subprocess, not a person
-reading a terminal. `hardensamba-webui` starts it, waits with a deadline, and
+reading a terminal. A console starts it, waits with a deadline, and
 then does exactly two things: check the exit status, and parse stdout as JSON.
 Anything else on stdout makes a working answer unreadable, and a zero status
 with a broken payload is the failure that is hardest to trace, because the

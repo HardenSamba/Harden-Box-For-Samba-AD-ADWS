@@ -2,8 +2,7 @@
 
 The supported client could read and not write, so a consumer wanting to create,
 change, move or delete an object had to reimplement the wire protocol or do
-nothing. That is `samba-adws#16`, and it is why `hardensamba-webui`'s create,
-rename, move and delete dialogs are all built against routes that refuse.
+nothing. That is `samba-adws#16`.
 
 **The handlers have been able to do this all along.** `classes/handlers/` has
 carried create, modify, delete and password reset since before this file

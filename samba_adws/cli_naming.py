@@ -5,7 +5,7 @@ knows a distinguished name until it has listed something, and it cannot list
 anything until it knows which container to list — so the first question a
 consumer has to ask is where the tree starts. The server has answered it since
 the RootDSE branch of `GetHandler` was written; no verb named it, so
-`hardensamba-webui` had no way in.
+a console had no way in.
 
 **Its own verb rather than a field of `status`.** `status` promises a probe
 that opens nothing: no base, no query, no credential, no socket. Reading a

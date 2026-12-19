@@ -1,6 +1,6 @@
 """The `samba-adws` command, which another module runs as a subprocess.
 
-The consumer is `hardensamba-webui`. It starts this, waits with a deadline, and
+The consumer is a console. It starts this, waits with a deadline, and
 does exactly two things: check the exit status, and parse stdout as JSON. So the
 contract worth testing is not the wording of anything — it is that a success is
 a zero status and one parseable document, and a failure is a non-zero status
@@ -197,7 +197,7 @@ def test_the_attributes_keep_the_names_the_directory_gave_them(
 
 # THE TOP OF THE DOMAIN IS ONE JSON DOCUMENT AND A ZERO STATUS.
 #
-# `search` requires a `--base` and nothing published one, so `hardensamba-webui`
+# `search` requires a `--base` and nothing published one, so a console
 # could not start a listing at all: it had no distinguished name to begin from
 # and no way to ask for one. samba-adws#28.
 def test_the_naming_context_is_one_document_and_a_zero_status(
@@ -243,7 +243,7 @@ def test_an_unreachable_controller_leaves_stdout_empty(
 
 # STATUS ANSWERS ONE JSON DOCUMENT, WHICH IS THE WHOLE POINT OF IT.
 #
-# `hardensamba-webui` probed this module with `search --help`, chosen for the
+# A console probed this module with `search --help`, chosen for the
 # right reason and unable to work: argparse prints help as text and that console
 # parses stdout as JSON, so a module that was working perfectly read as
 # installed and not answering. samba-adws#25.

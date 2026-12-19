@@ -52,8 +52,8 @@ listening on 9389 is worse than one that stays quiet: the client locates it,
 connects, and fails, rather than moving on. Turn it on only where this module
 runs.
 
-`smb.conf` belongs to `samba-dc-role` under contract 3.1, so placing that line
-is tracked there rather than done from here.
+This module does not edit `smb.conf` (contract 3.1): the administrator adds
+that line.
 
 ## Building a patched Samba
 
@@ -174,11 +174,6 @@ feature is worse than one that loses the feature — but it means the pin has to
 move and the packages have to be rebuilt on every Samba update, and an operator
 who upgraded should re-run the check below.
 
-The HardenSamba appliance does all of this in its image build: `make samba`
-applies this patch through `debian/patches`, rebuilds the source, and refuses
-to finish if the built artefacts do not carry the parameter. See `src/build/samba.sh`
-and `docs/image.md` in `HardenSamba/hardensamba`.
-
 ## Checking that it worked
 
 Two measurements, one on each side. Both were taken on the appliance,
@@ -286,10 +281,8 @@ line evidence that the announcement works.** Three things follow:
 - check the controller, not the configuration. The one measurement that cannot
   be fooled is `server_type` from its own netlogon reply, and the one that
   proves the client half is `nltest /dsgetdc:<realm> /ws /force` from a joined
-  Windows machine. Both are above. An appliance built from
-  `HardenSamba/hardensamba` runs the first of them in `tests/appliance-check.sh`
-  on every run; on any other controller, `samba-adws patch-samba --check` runs
-  it, and says whether the installed samba is still the rebuilt one.
+  Windows machine. Both are above. `samba-adws patch-samba --check` runs the
+  first of them, and says whether the installed samba is still the rebuilt one.
 
 `samdb_server_type()`, named in most write-ups on this subject, does not exist
 in Samba at all. Neither does the `0x00100000` those write-ups give as the
